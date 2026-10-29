@@ -1301,11 +1301,24 @@ class GraphQLClient {
           gqlReq,
           skipDedup: effectiveCancelToken != null,
         )) {
-          yield GraphQLResponse<TData>(
+          final response = GraphQLResponse<TData>(
             data: res.data != null ? req.parseData(res.data!) : null,
             errors: mapGraphQLErrors(res.errors),
             source: ResponseSource.network,
           );
+          // A mutation/subscription result isn't cached as a query, but the
+          // entities in it are — so queries showing them update in place.
+          final target = cache;
+          if (target is ResultWritingCache &&
+              response.data != null &&
+              !response.hasErrors &&
+              (_isMutation(gqlReq) || _isSubscription(gqlReq))) {
+            (target as ResultWritingCache).writeResult(
+              req,
+              response.data as TData,
+            );
+          }
+          yield response;
         }
         return;
       } catch (e) {

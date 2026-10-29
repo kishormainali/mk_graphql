@@ -48,3 +48,20 @@ abstract class Cache {
     List<String>? types,
   });
 }
+
+/// Optional capability of a [Cache]: normalizing a mutation or subscription
+/// result into the shared entity store.
+///
+/// Kept apart from [Cache] so existing custom `implements Cache` classes keep
+/// compiling; [GraphQLClient] writes results only to caches that opt in.
+abstract interface class ResultWritingCache {
+  /// Merges the entities in an operation result [data] into the store and
+  /// notifies every watcher that read one that changed.
+  ///
+  /// Unlike [Cache.writeQuery], nothing is stored under [request] itself —
+  /// an operation result is not a cacheable query.
+  void writeResult<TData, TVars>(
+    GraphQLRequest<TData, TVars> request,
+    TData data,
+  );
+}

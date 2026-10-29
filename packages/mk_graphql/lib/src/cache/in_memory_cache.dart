@@ -1,17 +1,27 @@
 import 'dart:async';
+
+import 'package:collection/collection.dart';
+
 import '../core/request.dart';
 import '../core/request_key.dart';
 import 'cache.dart';
 import 'record_source.dart';
 
 /// Normalized in-memory cache store.
-class InMemoryCache implements Cache {
+class InMemoryCache implements Cache, ResultWritingCache {
   final RecordSource _store = RecordSource();
   final Map<String, RecordSource> _optimisticLayers = {};
   final KeyGetter _keyGetter;
 
   final Map<String, DateTime> _writtenAt = {};
   final Map<String, Set<String>> _queryTypenames = {};
+
+  /// Inverted indexes over the written query keys — operation name -> keys
+  /// and `__typename` -> keys — so [matchingQueryKeys] is a lookup instead of
+  /// a scan of every cached query. Maintained only by [_trackQuery]/
+  /// [_untrackQuery], alongside [_writtenAt] and [_queryTypenames].
+  final Map<String, Set<String>> _keysByOperation = {};
+  final Map<String, Set<String>> _keysByType = {};
 
   final _watchers = <String, Set<StreamController<dynamic>>>{};
 
@@ -40,6 +50,17 @@ class InMemoryCache implements Cache {
   /// close to free instead of a second full walk.
   final Map<String, _ReadCacheEntry> _readCache = {};
 
+  /// Record keys (`ROOT_QUERY:<key>` plus every entity it referenced) the
+  /// last read of each query key walked — what [writeResult]/[writeFragment]
+  /// intersect with the records they changed to find the watchers to notify.
+  final Map<String, Set<String>> _queryDeps = {};
+
+  /// The request behind each key in [_watchers], so a dependency-driven
+  /// notification can re-read it.
+  final Map<String, GraphQLRequest> _watchedRequests = {};
+
+  static const _deepEquals = DeepCollectionEquality();
+
   InMemoryCache({KeyGetter? keyGetter})
     : _keyGetter = keyGetter ?? defaultKeyGetter;
 
@@ -57,26 +78,29 @@ class InMemoryCache implements Cache {
   }
 
   @override
-  TData? readQuery<TData, TVars>(GraphQLRequest<TData, TVars> request) {
+  TData? readQuery<TData, TVars>(GraphQLRequest<TData, TVars> request) =>
+      _readEntry(request)?.data as TData?;
+
+  _ReadCacheEntry? _readEntry(GraphQLRequest request) {
     final key = computeRequestKey(request);
 
     final cached = _readCache[key];
-    if (cached != null && cached.version == _version) {
-      return cached.data as TData?;
-    }
+    if (cached != null && cached.version == _version) return cached;
 
     final queryKey = 'ROOT_QUERY:$key';
     final rootRecord = _getRecord(queryKey);
     if (rootRecord == null) {
       _readCache.remove(key);
+      _queryDeps.remove(key);
       return null;
     }
 
     try {
-      final denormalized = _denormalize(rootRecord);
+      final deps = <String>{queryKey};
+      final denormalized = _denormalize(rootRecord, deps);
       final data = request.parseData(denormalized);
-      _readCache[key] = _ReadCacheEntry(_version, data);
-      return data;
+      _queryDeps[key] = deps;
+      return _readCache[key] = _ReadCacheEntry(_version, data, denormalized);
     } catch (_) {
       return null;
     }
@@ -101,8 +125,7 @@ class InMemoryCache implements Cache {
       final typenames = <String>{};
       final normalized = _normalize(json, typenames);
       _store.set(queryKey, normalized);
-      _writtenAt[key] = DateTime.now();
-      _queryTypenames[key] = typenames;
+      _trackQuery(key, DateTime.now(), typenames);
       _version++;
       _notifyWatchers(request);
     }
@@ -120,9 +143,53 @@ class InMemoryCache implements Cache {
 
   @override
   void writeFragment({required String id, required Map<String, dynamic> data}) {
-    final normalized = _normalize(data);
-    _store.set(id, normalized);
+    final changed = <String>{};
+    final normalized = _normalize(data, null, changed);
+    // An entity-shaped [data] was already stored under its own key and came
+    // back as a ref — storing that ref under [id] would only add a junk
+    // `__ref` field to the record.
+    if (!RecordSource.isRef(normalized)) {
+      final before = _store.get(id);
+      _store.set(id, normalized);
+      if (!_deepEquals.equals(before, _store.get(id))) changed.add(id);
+    }
     _version++;
+    _notifyDependents(changed);
+  }
+
+  @override
+  void writeResult<TData, TVars>(
+    GraphQLRequest<TData, TVars> request,
+    TData data,
+  ) {
+    final json = _dataToJson(data);
+    if (json is! Map<String, dynamic>) return;
+    final changed = <String>{};
+    _normalize(json, null, changed);
+    _notifyDependents(changed);
+  }
+
+  /// Re-reads and re-emits every watched query whose last read touched a
+  /// record in [changed] — and only if what it reads actually differs from
+  /// what it last read.
+  void _notifyDependents(Set<String> changed) {
+    if (changed.isEmpty) return;
+    _version++;
+    for (final entry in _watchers.entries.toList()) {
+      final key = entry.key;
+      final deps = _queryDeps[key];
+      final request = _watchedRequests[key];
+      if (deps == null || request == null || !deps.any(changed.contains))
+        continue;
+
+      final previous = _readCache[key]?.json;
+      final next = _readEntry(request);
+      if (next == null) continue;
+      if (previous != null && _deepEquals.equals(previous, next.json)) continue;
+      for (final controller in entry.value.toList()) {
+        controller.add(next.data);
+      }
+    }
   }
 
   @override
@@ -130,9 +197,9 @@ class InMemoryCache implements Cache {
     _store.delete(key);
     if (key.startsWith('ROOT_QUERY:')) {
       final requestKey = key.substring('ROOT_QUERY:'.length);
-      _writtenAt.remove(requestKey);
-      _queryTypenames.remove(requestKey);
+      _untrackQuery(requestKey);
       _readCache.remove(requestKey);
+      _queryDeps.remove(requestKey);
     }
     _version++;
   }
@@ -150,7 +217,10 @@ class InMemoryCache implements Cache {
     _optimisticLayers.clear();
     _writtenAt.clear();
     _queryTypenames.clear();
+    _keysByOperation.clear();
+    _keysByType.clear();
     _readCache.clear();
+    _queryDeps.clear();
     _version++;
   }
 
@@ -164,11 +234,13 @@ class InMemoryCache implements Cache {
     _watchers
         .putIfAbsent(key, () => {})
         .add(controller as StreamController<dynamic>);
+    _watchedRequests[key] = request;
 
     controller.onCancel = () {
       _watchers[key]?.remove(controller);
       if (_watchers[key]?.isEmpty ?? false) {
         _watchers.remove(key);
+        _watchedRequests.remove(key);
       }
     };
 
@@ -223,14 +295,54 @@ class InMemoryCache implements Cache {
     List<String>? types,
   }) {
     if (operationNames == null && types == null) return const [];
-    return _writtenAt.keys.where((key) {
-      final opMatch =
-          operationNames != null &&
-          operationNames.any((name) => key.startsWith('$name:'));
-      final typeMatch =
-          types != null && (_queryTypenames[key]?.any(types.contains) ?? false);
-      return opMatch || typeMatch;
-    }).toList();
+    final matches = <String>{};
+    for (final name in operationNames ?? const <String>[]) {
+      matches.addAll(_keysByOperation[name] ?? const <String>{});
+    }
+    for (final type in types ?? const <String>[]) {
+      matches.addAll(_keysByType[type] ?? const <String>{});
+    }
+    return matches.toList();
+  }
+
+  /// Records that [key]'s result was written at [at] and touched
+  /// [typenames], replacing whatever was tracked for it before.
+  void _trackQuery(String key, DateTime at, Set<String> typenames) {
+    _untrackQuery(key);
+    _writtenAt[key] = at;
+    _queryTypenames[key] = typenames;
+    _keysByOperation.putIfAbsent(_operationNameOf(key), () => {}).add(key);
+    for (final type in typenames) {
+      _keysByType.putIfAbsent(type, () => {}).add(key);
+    }
+  }
+
+  void _untrackQuery(String key) {
+    _writtenAt.remove(key);
+    final typenames = _queryTypenames.remove(key);
+    _removeFromIndex(_keysByOperation, _operationNameOf(key), key);
+    if (typenames != null) {
+      for (final type in typenames) {
+        _removeFromIndex(_keysByType, type, key);
+      }
+    }
+  }
+
+  static void _removeFromIndex(
+    Map<String, Set<String>> index,
+    String bucket,
+    String key,
+  ) {
+    final keys = index[bucket];
+    if (keys == null) return;
+    keys.remove(key);
+    if (keys.isEmpty) index.remove(bucket);
+  }
+
+  /// The operation-name part of a [computeRequestKey] (`name:hash:vars`).
+  static String _operationNameOf(String key) {
+    final colon = key.indexOf(':');
+    return colon < 0 ? key : key.substring(0, colon);
   }
 
   Map<String, dynamic>? _getRecord(String key) {
@@ -255,14 +367,18 @@ class InMemoryCache implements Cache {
   /// This lets [writeQuery] collect a write's touched typenames in the same
   /// pass that builds the normalized record, instead of denormalizing the
   /// result afterwards purely to re-walk it for __typename.
+  ///
+  /// When [changed] is supplied, the key of every entity record this walk
+  /// actually altered is added to it.
   Map<String, dynamic> _normalize(
     Map<String, dynamic> json, [
     Set<String>? typenames,
+    Set<String>? changed,
   ]) {
     final result = <String, dynamic>{};
 
     json.forEach((key, value) {
-      result[key] = _normalizeValue(value, typenames);
+      result[key] = _normalizeValue(value, typenames, changed);
     });
 
     final t = result['__typename'];
@@ -270,23 +386,32 @@ class InMemoryCache implements Cache {
 
     final entityKey = _keyGetter(json);
     if (entityKey != null) {
+      final before = _store.get(entityKey);
       _store.set(entityKey, result);
+      if (changed != null &&
+          !_deepEquals.equals(before, _store.get(entityKey))) {
+        changed.add(entityKey);
+      }
       return RecordSource.makeRef(entityKey);
     }
 
     return result;
   }
 
-  dynamic _normalizeValue(dynamic value, [Set<String>? typenames]) {
+  dynamic _normalizeValue(
+    dynamic value, [
+    Set<String>? typenames,
+    Set<String>? changed,
+  ]) {
     if (value is Map<String, dynamic>) {
       final entityKey = _keyGetter(value);
-      final normalizedMap = _normalize(value, typenames);
+      final normalizedMap = _normalize(value, typenames, changed);
       if (entityKey != null) {
         return RecordSource.makeRef(entityKey);
       }
       return normalizedMap;
     } else if (value is List) {
-      return value.map((v) => _normalizeValue(v, typenames)).toList();
+      return value.map((v) => _normalizeValue(v, typenames, changed)).toList();
     } else if (value != null &&
         value is! String &&
         value is! num &&
@@ -301,26 +426,29 @@ class InMemoryCache implements Cache {
       // the field's own toJson() behavior is.
       final asJson = _dataToJson(value);
       if (asJson is Map<String, dynamic>) {
-        return _normalizeValue(asJson, typenames);
+        return _normalizeValue(asJson, typenames, changed);
       }
     }
     return value;
   }
 
-  dynamic _denormalize(dynamic value) {
+  /// Resolves refs in [value] into plain JSON. When [deps] is supplied, the
+  /// id of every ref followed is added to it (see [_queryDeps]).
+  dynamic _denormalize(dynamic value, [Set<String>? deps]) {
     if (RecordSource.isRef(value)) {
       final id = RecordSource.getRefId(value);
+      deps?.add(id);
       final refRecord = _getRecord(id);
       if (refRecord == null) return null;
-      return _denormalize(refRecord);
+      return _denormalize(refRecord, deps);
     } else if (value is Map<String, dynamic>) {
       final map = <String, dynamic>{};
       value.forEach((k, v) {
-        map[k] = _denormalize(v);
+        map[k] = _denormalize(v, deps);
       });
       return map;
     } else if (value is List) {
-      return value.map(_denormalize).toList();
+      return value.map((v) => _denormalize(v, deps)).toList();
     }
     return value;
   }
@@ -380,7 +508,10 @@ class InMemoryCache implements Cache {
   /// disk-persisted `HiveCache` value must never be treated as fresher than
   /// it can actually know it is, since the write that produced it may be
   /// long gone (a previous app run, possibly days ago).
-  void seed(Map<String, Map<String, dynamic>> records) {
+  void seed(
+    Map<String, Map<String, dynamic>> records, {
+    Map<String, int>? writtenAt,
+  }) {
     for (final entry in records.entries) {
       _store.set(entry.key, entry.value);
     }
@@ -392,19 +523,33 @@ class InMemoryCache implements Cache {
     for (final entry in records.entries) {
       if (!entry.key.startsWith(rootPrefix)) continue;
       final requestKey = entry.key.substring(rootPrefix.length);
-      _writtenAt[requestKey] = arbitrarilyOld;
-      _queryTypenames[requestKey] = _collectTypenames(
-        _denormalize(entry.value),
+      final persisted = writtenAt?[requestKey];
+      _trackQuery(
+        requestKey,
+        persisted == null
+            ? arbitrarilyOld
+            : DateTime.fromMillisecondsSinceEpoch(persisted),
+        _collectTypenames(_denormalize(entry.value)),
       );
     }
     _version++;
   }
+
+  /// When each query was written, as milliseconds since the epoch — for
+  /// [HiveCache] to persist alongside [exportAll].
+  Map<String, int> exportWrittenAt() => {
+    for (final e in _writtenAt.entries) e.key: e.value.millisecondsSinceEpoch,
+  };
 }
 
 /// A [InMemoryCache._readCache] entry: [data] as of [version] — see that
 /// field's doc comment for the invalidation scheme this is part of.
 class _ReadCacheEntry {
-  const _ReadCacheEntry(this.version, this.data);
+  const _ReadCacheEntry(this.version, this.data, this.json);
   final int version;
   final dynamic data;
+
+  /// The denormalized JSON [data] was parsed from — compared to decide
+  /// whether a re-read actually changed what a watcher sees.
+  final dynamic json;
 }

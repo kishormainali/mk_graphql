@@ -163,6 +163,14 @@ targets:
           
           # Enable disk + memory generation caching (default: true)
           cache: true
+
+          # Check operations against the schema (default: error).
+          #   error - unknown fields/arguments/types, a missing required
+          #           argument, ... fail the build with file:line messages
+          #   warn  - report them but still generate
+          #   off   - skip validation
+          # Needs a schema; without one nothing is validated.
+          validate: error
           
           # Map custom scalars to Dart types
           scalars:

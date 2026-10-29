@@ -61,3 +61,18 @@ String buildOperationsFile() {
   }
   return buf.toString();
 }
+
+/// A small feature file (3 operations) — one of many in a realistic project,
+/// where per-file overhead (schema parse/hash, formatting) is paid N times.
+String buildSmallOperationsFile(int index) {
+  final buf = StringBuffer();
+  for (var i = 0; i < 3; i++) {
+    buf.writeln('query Feature${index}Get$i(\$id: ID!) {');
+    buf.writeln('  query${(index + i) % queryFieldCount}(id: \$id) {');
+    buf.writeln('    id');
+    buf.writeln('    field0');
+    buf.writeln('  }');
+    buf.writeln('}');
+  }
+  return buf.toString();
+}

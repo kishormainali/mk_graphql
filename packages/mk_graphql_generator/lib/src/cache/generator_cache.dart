@@ -3,11 +3,12 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import '../generator/orchestrator/generator_orchestrator.dart';
+import '../parser/schema_memo.dart';
 
 /// Cache manager for GraphQL code generation to avoid re-generating
 /// unchanged operations and schemas.
 class GeneratorCache {
-  static const String version = 'v16';
+  static const String version = 'v17';
   static String cacheDir = p.join('.dart_tool', 'mk_graphql_cache');
 
   /// Caps the in-memory map so a long-running `build_runner watch` session
@@ -44,7 +45,9 @@ class GeneratorCache {
       version,
       p.normalize(inputPath),
       content,
-      schemaContent ?? '',
+      // The digest, not the text: the same schema is part of every feature
+      // file's key, and hashing it whole each time grew with schema size.
+      schemaContent == null ? '' : SchemaMemo.digest(schemaContent),
       sharedDir ?? '',
       packageName ?? '',
       scalarsKey.join(','),

@@ -66,6 +66,30 @@ void main() async {
   _report('cold build cycle (schema + 1 feature file, 20 operations)', sw1,
       buildIterations);
 
+  // --- Many small feature files against one schema: what a real project's
+  // build does. Per-file costs (schema parse + hash, formatter startup) are
+  // invisible with a single feature file but dominate here.
+  const featureFiles = 40;
+  const manyIterations = 5;
+  final features = [
+    for (var i = 0; i < featureFiles; i++) buildSmallOperationsFile(i),
+  ];
+  final sw3 = Stopwatch()..start();
+  for (var it = 0; it < manyIterations; it++) {
+    for (var i = 0; i < featureFiles; i++) {
+      await GeneratorOrchestrator.generateForGraphQLFile(
+        content: features[i],
+        inputPath: 'lib/feature_$i.graphql',
+        schemaPath: 'lib/schema.graphql',
+        schemaContent: schema,
+        useCache: false,
+      );
+    }
+  }
+  sw3.stop();
+  _report('$featureFiles small feature files (3 ops each) vs one schema', sw3,
+      manyIterations * featureFiles);
+
   // --- GeneratorCache.put
   final tempDir = Directory.systemTemp.createTempSync('gen_cache_bench_');
   GeneratorCache.cacheDir = tempDir.path;

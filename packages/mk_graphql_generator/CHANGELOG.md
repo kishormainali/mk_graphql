@@ -1,3 +1,11 @@
+## 2.0.0
+
+- **Breaking**: operations are validated against the schema, and by default (`validate: error`) a file with an invalid operation fails the build and produces no output. Such operations used to generate silently — a misspelled field `nmae` became `String? nmae` — and only failed against the server. Set `validate: warn` in `build.yaml` to report problems and keep generating while you fix them.
+- **Feature**: the check covers unknown fields (with a "Did you mean" suggestion), unknown and missing required arguments, unknown variable types, fragments on unknown types, undefined fragment spreads, fields selected directly on a union, subfields selected on a scalar or enum, and operation types the schema does not define. Every problem is reported as `path:line:column`. New `build.yaml` option `validate: error | warn | off`.
+- **Note**: types are resolved from the configured schema file and the operation file itself, so types declared only in other `.graphql` files are reported as unknown, as are spreads of fragments declared in another file (which generation did not resolve either). Argument and variable value types and directives are not checked. Nothing is validated without a schema.
+- **Fix**: a schema outside the build's visible sources is read straight from disk, so editing it does not trigger a rebuild; the builder now warns about this.
+- **Perf**: the schema is parsed and hashed once per build instead of once per feature file (40 small feature files against a 10 KB schema: 4.17 → 2.55 ms per file; larger schemas gain more). The cache format changed, so generator caches are rebuilt once.
+
 ## 1.4.0
 
 - **Feature**: GraphQL unions and interfaces are generated. Schema unions/interfaces get a sealed `{Name}Model` in `models.dart` whose `fromJson` dispatches on `__typename`, and each member object model `implements` it — previously a field of union/interface type referenced a nonexistent `{Name}Model` and `json_serializable` failed with `InvalidType`.

@@ -1,3 +1,15 @@
+## 1.6.0
+
+- **Feature**: mutation and subscription results update the cache. Every entity in a successful result that the cache can key (by default `__typename` plus `id`/`_id`) is merged into the normalized store, and `watchQuery` streams that read one of those entities emit the new data — previously they stayed stale until a refetch or `invalidateQueries`. The result itself is still not cached under its own request. A result that adds items to or removes items from a list still needs `invalidateQueries`. Custom `Cache` implementations opt in by also implementing the new `ResultWritingCache`; existing ones need no change.
+- **Feature**: `HiveCache.open(persistTimestamps: true)` stores each query's write time, so data still within its `staleTime` stays fresh after a restart instead of being refetched. Off by default (it trusts the device clock): hydrated data counts as stale, as before.
+- **Behavior change**: entities from mutation and subscription results are now stored (and written to disk by `HiveCache`) even though mutations and subscriptions always run with the `noCache` fetch policy. There is no per-request opt-out; keep secrets such as tokens out of types that carry an `id`, or use a `Cache` that does not implement `ResultWritingCache`.
+- **Behavior change**: cache keys no longer use `String.hashCode`, which is not stable across runs or platforms although `HiveCache` persists the keys. Queries persisted by earlier versions are not found under the new keys, so each is fetched again once; the old records stay in the box until evicted or cleared.
+- **Behavior change**: `writeFragment` now notifies watchers that read the changed record, and no longer adds a stray `__ref` field to an entity written through it.
+- **Fix**: `client.future` with an `optimisticResponse` resolved to the optimistic data and cancelled the request before the server answered. It now waits for the real result.
+- **Fix**: the optimistic cache layer is removed when a request is cancelled before it completes; previously it stayed behind and kept hiding real data.
+- **Perf**: `invalidateQueries` finds matching queries through operation-name and typename indexes instead of scanning every cached query.
+- **Perf**: an operation's type is resolved once per document instead of several times on every request.
+
 ## 1.5.0
 
 - **Behavior change**: minimum supported versions are now Flutter 3.47 and Dart 3.11 (was Flutter 3.35 / Dart 3.9).

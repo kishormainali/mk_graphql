@@ -271,7 +271,7 @@ class SchemaGenerator {
     TypeNode type, {
     required Set<String> enumNames,
     required Set<String> inputNames,
-    Set<String> scalarNames = const {},
+    required Set<String> scalarNames,
     Map<String, String> customScalars = const {},
   }) {
     final isRequired = type.isNonNull;
@@ -287,7 +287,7 @@ class SchemaGenerator {
     TypeNode type, {
     required Set<String> enumNames,
     required Set<String> inputNames,
-    Set<String> scalarNames = const {},
+    required Set<String> scalarNames,
     Map<String, String> customScalars = const {},
   }) {
     if (type is NamedTypeNode) {
@@ -313,7 +313,7 @@ class SchemaGenerator {
     String rawName, {
     required Set<String> enumNames,
     required Set<String> inputNames,
-    Set<String> scalarNames = const {},
+    required Set<String> scalarNames,
     Map<String, String> customScalars = const {},
   }) {
     if (customScalars.containsKey(rawName)) {

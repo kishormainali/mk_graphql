@@ -141,6 +141,7 @@ class SchemaUtilityGenerator {
       final returnTypeInfo = SchemaGenerator.parseFieldType(field.type,
           enumNames: enumNames,
           inputNames: inputNames,
+          scalarNames: scalarNames,
           customScalars: customScalars);
       final returnTypeModel = returnTypeInfo.dartType;
 
@@ -149,6 +150,7 @@ class SchemaUtilityGenerator {
         final argTypeInfo = SchemaGenerator.parseFieldType(arg.type,
             enumNames: enumNames,
             inputNames: inputNames,
+            scalarNames: scalarNames,
             customScalars: customScalars);
         fieldArgs[arg.name.value] = FieldTypeInfo(
           dartType: argTypeInfo.dartType,

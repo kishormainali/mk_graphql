@@ -8,7 +8,7 @@ import '../parser/schema_memo.dart';
 /// Cache manager for GraphQL code generation to avoid re-generating
 /// unchanged operations and schemas.
 class GeneratorCache {
-  static const String version = 'v18';
+  static const String version = 'v19';
   static String cacheDir = p.join('.dart_tool', 'mk_graphql_cache');
 
   /// Caps the in-memory map so a long-running `build_runner watch` session

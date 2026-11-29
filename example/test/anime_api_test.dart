@@ -211,7 +211,8 @@ void main() {
       expect(page!.pageInfo!.total, equals(100));
       expect(page.pageInfo!.hasNextPage, isTrue);
 
-      final mediaList = page.media!;
+      // `media` is `[Media]` in the schema, so an element may be null.
+      final mediaList = page.media!.nonNulls.toList();
       expect(mediaList.length, equals(2));
       expect(mediaList[0].title!.english, equals('Cowboy Bebop'));
       expect(mediaList[0].averageScore, equals(86));

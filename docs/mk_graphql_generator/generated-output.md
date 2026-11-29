@@ -10,25 +10,34 @@ lib/graphql/
 ├── operations.graphql
 └── generated/
     ├── enums/
-    │   └── enums.dart              # every schema enum, in one file
+    │   └── enums.dart                  # every schema enum
     ├── inputs/
-    │   └── inputs.dart             # every schema input type, in one file
+    │   └── inputs.dart                 # every schema input type
     ├── models/
-    │   └── models.dart             # every schema object type (Query/Mutation/Subscription excluded), in one file
-    ├── fragments/
-    │   └── fragments.dart          # one class per named GraphQL fragment actually spread, if any
-    ├── schema.gql.dart             # schema barrel: exports enums/inputs/models + SchemaGraphQLClientExtension
-    ├── get_user/
-    │   ├── get_user_var.dart       # GetUserVars
-    │   ├── get_user_model.dart     # GetUserModel + any nested selection classes it needed
-    │   ├── get_user_req.dart       # GetUserReq
-    │   └── get_user.dart           # barrel exporting the three above
-    ├── update_user_name/
-    │   └── ...                     # same shape, one folder per operation
-    └── operations.gql.dart         # barrel: exports every operation folder + OperationsGraphQLClientExtension
+    │   └── models.dart                 # every schema object type (Query/Mutation/Subscription excluded), union and interface
+    ├── schema.gql.dart                 # schema operations; exports enums, inputs and models
+    ├── operations.gql.dart             # everything generated from operations.graphql
+    └── operations.gql.freezed.dart     # its parts (`.gql.g.dart` too)
 ```
 
-Every `.graphql`/`.gql` operations file gets its own `generated/{fileName}.gql.dart` barrel and `generated/{operationName}/` folders; the schema file gets the schema-wide `enums/enums.dart`, `inputs/inputs.dart`, `models/models.dart`, and `fragments/fragments.dart` output (location controlled by [`shared_dir`](configuration.md#shared_dir)). Each of `enums.dart`/`inputs.dart`/`models.dart` holds every type in its category, not one file per type — this keeps the generator's declared build outputs for the schema file fixed regardless of how many types the schema defines, which matters for `dart run build_runner watch`: growing an already-populated category (adding a type to a schema that already has other enums/inputs/objects) no longer requires restarting `watch`. A category's *first* type appearing while `watch` is already running still does. The same caveat applies to operation (`.graphql` query/mutation) files: adding a new operation to an existing file, or creating a brand-new `.graphql` file, while `watch` is running also isn't picked up without a restart.
+Each `.graphql`/`.gql` file produces **one library**, `generated/{fileName}.gql.dart` beside it. It declares every `Vars`, model, `Req` and fragment class of that file plus its `GraphQLClient` extension, and re-exports the shared enums, inputs and schema models. That one import is all you need.
+
+The schema file additionally produces `enums/enums.dart`, `inputs/inputs.dart` and `models/models.dart`; they and the schema library are written to [`shared_dir`](configuration.md#shared_dir). Parts are only emitted for a library that has classes.
+
+The set of output files depends only on input paths and `build.yaml`, never on file contents, so `dart run build_runner watch` picks up added or removed operations, fragments, files and schema types. Restart it after changing `build.yaml`. Without `schema_path`, the schema file is looked up once, so create it before starting the build.
+
+### Class names
+
+Because a file is one library, class names are unique within it. Names built from operation and fragment names (`{Operation}Vars`, `{Operation}Model`, `{Operation}Req`, `{Fragment}Fragment`) are taken first; a nested selection class that would reuse one gets a number (`GetUserModel2` for `query Get { user { ... } }` next to `query GetUser`).
+
+Across libraries, names can still meet. An operation called `User` declares `UserReq`, `UserVars` and `UserModel`, and so may the schema (a `User` type, a `user` root field). Inside the operation's library its own classes win over the re-exported schema models. A file that imports both libraries and uses such a name needs a prefix:
+
+```dart
+import 'generated/operations.gql.dart';
+import 'generated/schema.gql.dart' as schema;
+```
+
+A prefix doesn't separate extension methods. If both libraries define `client.user(...)`, name the extension: `schema.SchemaGraphQLClientExtension(client).user(...)`.
 
 ## Subscriptions
 
@@ -36,7 +45,20 @@ A `subscription` operation (from a `.graphql` file, or a field of the schema's `
 
 ## Schema-driven operations
 
-Beyond whatever you write in `.graphql` operation files, **every field on `Query` and `Mutation` in the schema** gets a generated `{Field}Req`/`{Field}Vars` pair and three `GraphQLClient` extension methods (`client.{field}(...)`, `client.{field}Stream(...)`, `client.refetch{Field}(...)`) in `schema.gql.dart`, using the field's full return type (`{ReturnType}Model` from `models/`) with no field-level trimming. This is a convenience for ad-hoc calls; anything you actually hand-write a `.graphql` operation for gets the trimmed, operation-scoped model described below instead.
+Beyond whatever you write in `.graphql` operation files, **every field on `Query`, `Mutation` and `Subscription` in the schema** gets a `{Field}Req`/`{Field}Vars` pair and `GraphQLClient` extension methods (`client.{field}(...)`, `client.{field}Stream(...)`, `client.refetch{Field}(...)`; a subscription gets the single stream method) in `schema.gql.dart`, with no field-level trimming. This is a convenience for ad-hoc calls; anything you hand-write a `.graphql` operation for gets the trimmed, operation-scoped model described below instead.
+
+The extension methods return the field itself, typed with the schema's nullability (`Future<UserModel?> user(...)` for `user(id: ID!): User`).
+
+The request's response data is a small wrapper holding that field, so that `null`, scalar, enum and list results parse and can be cached. You see it when you use the request class directly:
+
+```dart
+final UserData data = await client.future(
+  UserReq(variables: const UserVars(id: '1')),
+);
+final user = data.user; // UserModel?
+```
+
+The wrapper is named `{Field}Data`, or `{Field}QueryData` if an enum or input already has that name. If it matches a class you import from elsewhere (a `theme` field gives `ThemeData`, which Flutter also has), hide it on the import: `import 'generated/schema.gql.dart' hide ThemeData;`.
 
 ## Response models are generated per operation
 
@@ -69,7 +91,9 @@ This guarantees no naming collision between operations, even when two operations
 
 ### Requiredness comes from the schema, always
 
-Even though the model is trimmed to selected fields, each field's `required` vs nullable annotation in the generated Dart class still reflects the **schema's** nullability for that field — not whether every sibling required field happens to be selected. Selecting `id name` from a `User` where `email` is non-null in the schema but not selected simply omits `email` from the generated class entirely; it does not make the generated class more permissive than the schema, nor does it require a field you didn't ask for.
+Even though the model is trimmed to selected fields, each field's `required` vs nullable annotation in the generated Dart class still reflects the **schema's** nullability for that field and for list elements (`[User]` is `List<...Model?>?`) — not whether every sibling required field happens to be selected. Selecting `id name` from a `User` where `email` is non-null in the schema but not selected simply omits `email` from the generated class entirely; it does not make the generated class more permissive than the schema, nor does it require a field you didn't ask for.
+
+The exception is `@include`/`@skip`: a field carrying either directive, or selected only through a fragment that does, is nullable.
 
 ### Fragments are the sanctioned sharing mechanism
 
@@ -90,7 +114,7 @@ query GetViewer {
 }
 ```
 
-Both operations get a `user`/`viewer` field typed as the single shared `UserFieldsFragment` class (in `generated/fragments/fragments.dart`), generated once regardless of how many operations spread it. This only applies when the fragment spread is the *entire* selection set (`{ ...UserFields }`); mixing a spread with extra fields (`{ ...UserFields email }`) flattens everything (the fragment's fields plus the extra ones, with a directly-selected field winning over one contributed by the spread) into that operation's own scoped class instead of the fragment's — mixing selections should never silently lose or hide fields.
+Both operations get a `user`/`viewer` field typed as the single shared `UserFieldsFragment` class, declared once in the library of the file that declares the fragment. A fragment can only be spread by operations in that same file. Sharing applies when the fragment spread is the *entire* selection set (`{ ...UserFields }`) and carries no `@include`/`@skip`; mixing a spread with extra fields (`{ ...UserFields email }`) flattens everything (the fragment's fields plus the extra ones, with a directly-selected field winning over one contributed by the spread) into that operation's own scoped class instead of the fragment's — mixing selections should never silently lose or hide fields.
 
 Fragment spreads are resolved transitively (a fragment spreading another fragment), and the wire document for a request automatically includes the text of every fragment it (transitively) spreads, so the server always receives valid, self-contained document text.
 

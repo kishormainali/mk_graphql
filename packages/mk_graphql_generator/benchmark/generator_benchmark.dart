@@ -25,27 +25,15 @@ void main() async {
   final schema = buildSchema();
   final ops = buildOperationsFile();
 
-  // --- Cold build simulation: what MkGraphQLBuilder's factory (parse +
-  // computeOutputPaths) and build() (generateForGraphQLFile, useCache:
-  // false to force a miss every time, simulating a fresh `build_runner
-  // build`) do for one schema file + one feature file.
+  // --- Cold build simulation: what MkGraphQLBuilder.build() does (parse, then
+  // generateForGraphQLFile with useCache: false to force a miss every time,
+  // simulating a fresh `build_runner build`) for one schema file + one feature
+  // file.
   const buildIterations = 200;
   final sw1 = Stopwatch()..start();
   for (var i = 0; i < buildIterations; i++) {
     final schemaParsed = ParsedGraphQLDocument.parse(schema);
-    GeneratorOrchestrator.computeOutputPaths(
-      content: schema,
-      inputPath: 'lib/schema.graphql',
-      schemaPath: 'lib/schema.graphql',
-      preParsed: schemaParsed,
-    );
     final opsParsed = ParsedGraphQLDocument.parse(ops);
-    GeneratorOrchestrator.computeOutputPaths(
-      content: ops,
-      inputPath: 'lib/ops.graphql',
-      schemaPath: 'lib/schema.graphql',
-      preParsed: opsParsed,
-    );
     await GeneratorOrchestrator.generateForGraphQLFile(
       content: schema,
       inputPath: 'lib/schema.graphql',

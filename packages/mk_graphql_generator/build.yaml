@@ -2,11 +2,21 @@ builders:
   mk_graphql_builder:
     import: "package:mk_graphql_generator/mk_graphql_generator.dart"
     builder_factories: ["mkGraphQLBuilder"]
+    # The builder computes the exact set from its options; see `_extensionsFor`
+    # in lib/builder.dart. These are the outputs for a project with no options.
     build_extensions:
-      .graphql:
-        - .gql.dart
-      .gql:
-        - .gql.dart
+      "{{dir}}/{{file}}.graphql":
+        - "{{dir}}/generated/{{file}}.gql.dart"
+      "{{dir}}/{{file}}.gql":
+        - "{{dir}}/generated/{{file}}.gql.dart"
+      "{{dir}}/schema.graphql":
+        - "{{dir}}/generated/enums/enums.dart"
+        - "{{dir}}/generated/inputs/inputs.dart"
+        - "{{dir}}/generated/models/models.dart"
+      "{{dir}}/schema.gql":
+        - "{{dir}}/generated/enums/enums.dart"
+        - "{{dir}}/generated/inputs/inputs.dart"
+        - "{{dir}}/generated/models/models.dart"
     auto_apply: dependents
     build_to: source
     runs_before:

@@ -103,7 +103,7 @@ Stops when a page returns fewer than `limit` items.
 ```dart
 final paginator = client.paginatePage(
   initialRequest: GetAnimePageReq(variables: const GetAnimePageVars(page: 1, perPage: 20)),
-  getItems: (data) => data.page?.media ?? [],
+  getItems: (data) => data.page?.media?.nonNulls.toList() ?? [],
   updatePage: (vars, nextPage) => vars.copyWith(page: nextPage),
   initialPage: 1,
   pageSize: 20,

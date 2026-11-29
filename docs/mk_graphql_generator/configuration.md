@@ -29,7 +29,8 @@ Directory (relative to the project) where schema-wide artifacts are written: `en
 
 - **Default**: a `generated/` folder next to the schema file (i.e. `dirname(schema_path)/generated`).
 - Accepted key spellings: `shared_dir`, `sharedDir`, `shared_path`, `sharedPath`.
-- Per-operation output (`{opDir}_var.dart`, `{opDir}_model.dart`, `{opDir}_req.dart`) always stays next to the `.graphql` file that defines the operation, under its own `generated/{operationName}/` folder — `shared_dir` only affects the schema-wide artifacts.
+- An operation file's library (`generated/{fileName}.gql.dart`) always stays next to the `.graphql` file that defines the operations — `shared_dir` only affects the schema-wide artifacts.
+- Set [`schema_path`](#schema_path) along with it if the schema file may not exist when the build starts.
 
 ## `cache`
 

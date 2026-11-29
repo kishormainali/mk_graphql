@@ -52,7 +52,11 @@ class SchemaUtilityGenerator {
     // generateSchemaUtilities call only.
     final selectionSetMemo = <String, SelectionSetNode?>{};
 
-    // 1. Generate Vars & Req classes for each schema operation field
+    final takenNames = {...enumNames, ...inputNames};
+    // Root field name -> the wrapper class its Req parses into.
+    final wrapperNames = <String, String>{};
+
+    // 1. Generate Vars, result wrapper & Req classes for each operation field
     for (final item in allFields) {
       final field = item.field;
       final opType = item.opType;
@@ -65,7 +69,8 @@ class SchemaUtilityGenerator {
           inputNames: inputNames,
           scalarNames: scalarNames,
           customScalars: customScalars);
-      final modelClassName = returnTypeInfo.dartType;
+      final wrapperName =
+          wrapperNames[rawName] = _wrapperName(name, takenNames);
 
       // 1a. Generate Vars Class
       final varFields = <String, FieldTypeInfo>{};
@@ -88,6 +93,14 @@ class SchemaUtilityGenerator {
         className: varsClassName,
         fields: varFields,
         includeIfNull: false,
+      )));
+
+      // The response data is the object holding the root field, as for a
+      // .graphql operation: that lets a null, scalar or list result parse and
+      // round-trip the cache, which stores only JSON objects.
+      buffer.writeln(codegen.emitSpec(codegen.freezedDataClass(
+        className: wrapperName,
+        fields: {rawName: returnTypeInfo},
       )));
 
       // 1b. Generate Request Class
@@ -119,11 +132,10 @@ class SchemaUtilityGenerator {
       buffer.writeln(codegen.emitSpec(codegen.freezedRequestClass(
         reqClassName: reqClassName,
         varsClassName: varsClassName,
-        modelClassName: modelClassName,
+        modelClassName: wrapperName,
         docStr: docStr,
         operationName: name,
-        parseDataExpr: _generateParseDataExpr(modelClassName, rawName,
-            enumNames: enumNames),
+        parseDataExpr: '$wrapperName.fromJson(json)',
       )));
     }
 
@@ -143,7 +155,9 @@ class SchemaUtilityGenerator {
           inputNames: inputNames,
           scalarNames: scalarNames,
           customScalars: customScalars);
-      final returnTypeModel = returnTypeInfo.dartType;
+      final resultType = returnTypeInfo.isRequired
+          ? returnTypeInfo.dartType
+          : '${returnTypeInfo.dartType}?';
 
       final fieldArgs = <String, FieldTypeInfo>{};
       for (final arg in field.args) {
@@ -164,10 +178,11 @@ class SchemaUtilityGenerator {
           : codegen.emitOperationMethodTriple;
       buffer.writeln(emitMethods(
         methodName: methodName,
-        modelClassName: returnTypeModel,
+        modelClassName: resultType,
         reqClassName: reqClassName,
         varsClassName: varsClassName,
         args: fieldArgs,
+        unwrapField: SchemaGenerator.safeIdentifier(field.name.value),
       ));
     }
 
@@ -419,39 +434,15 @@ class SchemaUtilityGenerator {
     return null;
   }
 
-  static bool _isPrimitive(String type) {
-    return type == 'String' ||
-        type == 'int' ||
-        type == 'double' ||
-        type == 'bool' ||
-        type == 'DateTime' ||
-        type == 'Map<String, dynamic>' ||
-        type == 'dynamic';
-  }
-
-  static String _generateParseDataExpr(
-    String modelClassName,
-    String rawName, {
-    Set<String> enumNames = const {},
-  }) {
-    if (_isPrimitive(modelClassName)) {
-      return '(json["$rawName"] ?? json) as $modelClassName';
-    } else if (enumNames.contains(modelClassName)) {
-      return '$modelClassName.values.firstWhere((e) => e.name.toLowerCase() == (json["$rawName"] as String? ?? "").toLowerCase(), orElse: () => $modelClassName.values.first)';
-    } else if (modelClassName.startsWith('List<') &&
-        modelClassName.endsWith('>')) {
-      final inner =
-          modelClassName.substring(5, modelClassName.length - 1).trim();
-      if (_isPrimitive(inner)) {
-        return '((json["$rawName"] as List<dynamic>?) ?? (json is List ? json as List<dynamic> : null))?.map((e) => e as $inner).toList() ?? <$inner>[]';
-      } else if (enumNames.contains(inner)) {
-        return '((json["$rawName"] as List<dynamic>?) ?? (json is List ? json as List<dynamic> : null))?.map((e) => $inner.values.firstWhere((val) => val.name.toLowerCase() == (e as String? ?? "").toLowerCase(), orElse: () => $inner.values.first)).toList() ?? <$inner>[]';
-      } else {
-        return '((json["$rawName"] as List<dynamic>?) ?? (json is List ? json as List<dynamic> : null))?.map((e) => $inner.fromJson(e as Map<String, dynamic>)).toList() ?? <$inner>[]';
-      }
-    } else {
-      return '$modelClassName.fromJson(json["$rawName"] as Map<String, dynamic>? ?? json)';
+  /// The class holding a root field's result, `{Field}Data` unless an enum or
+  /// input already has that name (models end in `Model`, so can't clash).
+  static String _wrapperName(String name, Set<String> taken) {
+    var candidate = '${name}Data';
+    if (taken.contains(candidate)) candidate = '${name}QueryData';
+    for (var i = 2; taken.contains(candidate); i++) {
+      candidate = '${name}QueryData$i';
     }
+    return candidate;
   }
 
   static String _typeToGql(TypeNode type) {

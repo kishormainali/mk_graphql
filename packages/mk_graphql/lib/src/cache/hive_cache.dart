@@ -1,4 +1,6 @@
 import 'dart:async';
+
+import 'package:collection/collection.dart';
 import 'package:hive_ce/hive_ce.dart';
 import '../core/request.dart';
 import 'cache.dart';
@@ -13,12 +15,26 @@ import 'in_memory_cache.dart';
 /// `Hive.initFlutter()`, or plain `hive_ce`'s `Hive.init(path)`) before
 /// calling [open] — this package stays storage-path-agnostic, consistent
 /// with it never touching Flutter lifecycle/connectivity APIs elsewhere.
-class HiveCache implements Cache {
-  HiveCache._(this._delegate, this._box, this._onPersistError);
+class HiveCache implements Cache, ResultWritingCache {
+  HiveCache._(
+    this._delegate,
+    this._box,
+    this._onPersistError,
+    this._persistTimestamps,
+  );
+
+  /// Box key holding every query's write time when `persistTimestamps` is on.
+  /// Reserved: never treated as a record on hydration.
+  static const _writtenAtKey = '__mk_graphql_written_at__';
 
   final InMemoryCache _delegate;
   final Box<Map> _box;
   final void Function(Object error, StackTrace stackTrace)? _onPersistError;
+  final bool _persistTimestamps;
+
+  /// The write times as of the last successful persist (see
+  /// [_persistTimestamps]).
+  Map<String, int> _lastWrittenAt = {};
 
   bool _persistScheduled = false;
 
@@ -33,20 +49,34 @@ class HiveCache implements Cache {
   /// Opens (creating if needed) the Hive box named [boxName], hydrates a
   /// fresh [InMemoryCache] from its contents, and returns a ready
   /// [HiveCache].
+  ///
+  /// By default a hydrated query counts as arbitrarily old, so it is always
+  /// revalidated after a restart. With [persistTimestamps] each query's real
+  /// write time is stored too, and a hydrated query stays fresh for the rest
+  /// of its `staleTime` — saving the startup refetch for data that is still
+  /// recent. Off by default because it trusts the device clock.
   static Future<HiveCache> open({
     required String boxName,
     KeyGetter? keyGetter,
     void Function(Object error, StackTrace stackTrace)? onPersistError,
+    bool persistTimestamps = false,
   }) async {
     final box = await Hive.openBox<Map>(boxName);
     final delegate = InMemoryCache(keyGetter: keyGetter);
     final seedData = <String, Map<String, dynamic>>{
       for (final key in box.keys)
-        key as String: Map<String, dynamic>.from(box.get(key)!),
+        if (key != _writtenAtKey)
+          key as String: Map<String, dynamic>.from(box.get(key)!),
     };
-    delegate.seed(seedData);
-    final cache = HiveCache._(delegate, box, onPersistError);
+    final storedWrittenAt = persistTimestamps
+        ? box.get(_writtenAtKey)?.cast<String, int>()
+        : null;
+    delegate.seed(seedData, writtenAt: storedWrittenAt);
+    final cache = HiveCache._(delegate, box, onPersistError, persistTimestamps);
     cache._lastPersisted = Map.of(delegate.exportAll());
+    if (persistTimestamps) {
+      cache._lastWrittenAt = Map.of(storedWrittenAt ?? const {});
+    }
     return cache;
   }
 
@@ -71,6 +101,17 @@ class HiveCache implements Cache {
         if (toPut.isNotEmpty) await _box.putAll(toPut);
         if (toDelete.isNotEmpty) await _box.deleteAll(toDelete);
 
+        if (_persistTimestamps) {
+          final writtenAt = _delegate.exportWrittenAt();
+          if (!const DeepCollectionEquality().equals(
+            writtenAt,
+            _lastWrittenAt,
+          )) {
+            await _box.put(_writtenAtKey, writtenAt);
+            _lastWrittenAt = writtenAt;
+          }
+        }
+
         _lastPersisted = Map.of(snapshot);
       } catch (e, st) {
         _onPersistError?.call(e, st);
@@ -88,6 +129,15 @@ class HiveCache implements Cache {
     TData data,
   ) {
     _delegate.writeQuery(request, data);
+    _schedulePersist();
+  }
+
+  @override
+  void writeResult<TData, TVars>(
+    GraphQLRequest<TData, TVars> request,
+    TData data,
+  ) {
+    _delegate.writeResult(request, data);
     _schedulePersist();
   }
 

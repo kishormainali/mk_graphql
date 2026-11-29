@@ -2,6 +2,8 @@ import 'dart:io';
 import 'package:build/build.dart';
 import 'package:path/path.dart' as p;
 
+import '../validation/operation_validator.dart';
+
 /// Configuration options passed to [MkGraphQLBuilder] from `build.yaml`.
 class MkGraphQLConfig {
   /// Custom path to GraphQL schema SDL file (e.g. `lib/graphql/schema.graphql`).
@@ -17,11 +19,17 @@ class MkGraphQLConfig {
   /// Custom scalar type mappings from GraphQL scalar names to Dart types.
   final Map<String, String> scalars;
 
+  /// What to do with operations that don't match the schema (unknown
+  /// fields, arguments or types, a missing required argument, ...).
+  /// Defaults to [ValidationMode.error]; needs a schema to check against.
+  final ValidationMode validate;
+
   const MkGraphQLConfig({
     this.schemaPath,
     this.sharedDir,
     this.cache = true,
     this.scalars = const {},
+    this.validate = ValidationMode.error,
   });
 
   /// [autoDetectedSchemaPath] lets a caller that already walked `lib/` for
@@ -76,6 +84,24 @@ class MkGraphQLConfig {
       sharedDir: sharedDir,
       cache: cache,
       scalars: Map.unmodifiable(scalars),
+      validate: _parseValidate(cfg['validate']),
+    );
+  }
+
+  /// `error` (default), `warn` or `off`; a boolean means error/off. Anything
+  /// else throws — guessing would silently change whether the build fails.
+  static ValidationMode _parseValidate(Object? raw) {
+    if (raw == null) return ValidationMode.error;
+    if (raw is bool) return raw ? ValidationMode.error : ValidationMode.off;
+    final text = raw.toString().trim().toLowerCase();
+    for (final mode in ValidationMode.values) {
+      if (mode.name == text) return mode;
+    }
+    throw ArgumentError.value(
+      raw,
+      'validate',
+      'mk_graphql_generator: `validate` must be one of '
+          '${ValidationMode.values.map((m) => m.name).join(', ')}',
     );
   }
 

@@ -5,6 +5,8 @@ import 'package:path/path.dart' as p;
 import 'src/config/builder_options.dart';
 import 'src/generator/orchestrator/generator_orchestrator.dart';
 import 'src/parser/graphql_parser.dart';
+import 'src/parser/schema_memo.dart';
+import 'src/validation/operation_validator.dart';
 
 Builder mkGraphQLBuilder(BuilderOptions options) => MkGraphQLBuilder(options);
 
@@ -43,6 +45,8 @@ class MkGraphQLBuilder implements Builder {
   /// misses and [build] falls back to parsing fresh, so this is never
   /// stale, only sometimes not helpful.
   final Map<String, _CachedParse> _parsedCache;
+
+  bool _warnedSchemaOutsideSources = false;
 
   factory MkGraphQLBuilder([BuilderOptions? options]) {
     // One recursive listing of `lib/`, reused for both this file discovery
@@ -131,6 +135,16 @@ class MkGraphQLBuilder implements Builder {
         schemaContent = await buildStep.readAsString(schemaAssetId);
       } else {
         try {
+          if (!_warnedSchemaOutsideSources) {
+            _warnedSchemaOutsideSources = true;
+            log.warning(
+              'mk_graphql_generator: schema $schemaPath is outside the '
+              "build's visible sources, so it is read directly from disk and "
+              'build_runner does not track it — editing it will not trigger '
+              'a rebuild (in `watch` too). Move it under lib/ or add it to '
+              'this target\'s `sources` in build.yaml.',
+            );
+          }
           schemaContent = File(schemaPath).readAsStringSync();
         } catch (e, st) {
           log.warning(
@@ -148,6 +162,23 @@ class MkGraphQLBuilder implements Builder {
     final preParsed = cachedParse != null && cachedParse.content == content
         ? cachedParse.parsed
         : null;
+
+    if (config.validate != ValidationMode.off && schemaContent != null) {
+      final operations = preParsed ?? ParsedGraphQLDocument.parse(content);
+      final issues = validateOperations(
+        document: operations.ast,
+        schema: SchemaMemo.parse(schemaContent).ast,
+        customScalars: config.scalars.keys.toSet(),
+      );
+      final stop = reportValidation(
+        path: inputId.path,
+        issues: issues,
+        mode: config.validate,
+        onError: log.severe,
+        onWarning: log.warning,
+      );
+      if (stop) return;
+    }
 
     final bundle = await GeneratorOrchestrator.generateForGraphQLFile(
       content: content,

@@ -287,4 +287,78 @@ void main() {
     );
     await cache2.close();
   });
+
+  group('persistTimestamps', () {
+    test('keeps the real write time across a reopen when enabled', () async {
+      final req = _TestReq(const _TestVars('1'));
+
+      final cache1 = await HiveCache.open(
+        boxName: 'gql_cache_ts_test',
+        persistTimestamps: true,
+      );
+      final before = DateTime.now();
+      cache1.writeQuery(req, const _TestData(id: '1', name: 'Alice'));
+      await pumpEventQueue();
+      await cache1.close();
+
+      final cache2 = await HiveCache.open(
+        boxName: 'gql_cache_ts_test',
+        persistTimestamps: true,
+      );
+      final writtenAt = cache2.writtenAt(req);
+
+      expect(writtenAt, isNotNull);
+      expect(
+        writtenAt!.difference(before).abs(),
+        lessThan(const Duration(seconds: 10)),
+        reason: 'a persisted timestamp must be the real write time',
+      );
+      expect(cache2.readQuery(req)?.name, equals('Alice'));
+      await cache2.close();
+    });
+
+    test(
+      'is ignored, and never mistaken for a record, when disabled',
+      () async {
+        final req = _TestReq(const _TestVars('1'));
+
+        final cache1 = await HiveCache.open(
+          boxName: 'gql_cache_ts_off_test',
+          persistTimestamps: true,
+        );
+        cache1.writeQuery(req, const _TestData(id: '1', name: 'Alice'));
+        await pumpEventQueue();
+        await cache1.close();
+
+        final cache2 = await HiveCache.open(boxName: 'gql_cache_ts_off_test');
+        expect(cache2.readQuery(req)?.name, equals('Alice'));
+        expect(
+          DateTime.now().difference(cache2.writtenAt(req)!),
+          greaterThan(const Duration(days: 1)),
+        );
+        await cache2.close();
+      },
+    );
+
+    test('an evicted query leaves no timestamp behind', () async {
+      final req = _TestReq(const _TestVars('1'));
+
+      final cache1 = await HiveCache.open(
+        boxName: 'gql_cache_ts_evict_test',
+        persistTimestamps: true,
+      );
+      cache1.writeQuery(req, const _TestData(id: '1', name: 'Alice'));
+      await pumpEventQueue();
+      cache1.evictQuery(req);
+      await pumpEventQueue();
+      await cache1.close();
+
+      final cache2 = await HiveCache.open(
+        boxName: 'gql_cache_ts_evict_test',
+        persistTimestamps: true,
+      );
+      expect(cache2.writtenAt(req), isNull);
+      await cache2.close();
+    });
+  });
 }

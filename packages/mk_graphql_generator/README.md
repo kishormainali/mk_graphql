@@ -67,7 +67,7 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  mk_graphql_generator: ^1.2.2
+  mk_graphql_generator: ^2.0.0
   build_runner: ^2.16.0
   freezed: ^4.0.1
   json_serializable: ^6.14.1
@@ -163,6 +163,14 @@ targets:
           
           # Enable disk + memory generation caching (default: true)
           cache: true
+
+          # Check operations against the schema (default: error).
+          #   error - unknown fields/arguments/types, a missing required
+          #           argument, ... fail the build with file:line messages
+          #   warn  - report them but still generate
+          #   off   - skip validation
+          # Needs a schema; without one nothing is validated.
+          validate: error
           
           # Map custom scalars to Dart types
           scalars:

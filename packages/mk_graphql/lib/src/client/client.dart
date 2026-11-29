@@ -731,15 +731,32 @@ class GraphQLClient {
     DocumentNode document,
     String? operationName,
     OperationType type,
+  ) => _operationTypes(document, operationName).contains(type);
+
+  /// Operation types per document instance and operation name —
+  /// consulted several times per request (dedup, retry, fetch-policy and
+  /// subscription routing), and the answer never changes for a given
+  /// (immutable) document, so the definitions are walked once.
+  static final _operationTypeCache = Expando<Map<String?, Set<OperationType>>>(
+    'operation types',
+  );
+
+  /// The type of the operation named [operationName] in [document] if it is
+  /// named there, otherwise any type present in the document — returned as
+  /// the set the original `_operationIs` checks accepted.
+  static Set<OperationType> _operationTypes(
+    DocumentNode document,
+    String? operationName,
   ) {
-    final defs = document.definitions.whereType<OperationDefinitionNode>();
-    if (operationName != null) {
-      final match = defs.where((d) => d.name?.value == operationName);
-      if (match.isNotEmpty) {
-        return match.first.type == type;
+    final byName = _operationTypeCache[document] ??= {};
+    return byName[operationName] ??= () {
+      final defs = document.definitions.whereType<OperationDefinitionNode>();
+      if (operationName != null) {
+        final match = defs.where((d) => d.name?.value == operationName);
+        if (match.isNotEmpty) return {match.first.type};
       }
-    }
-    return defs.any((d) => d.type == type);
+      return {for (final d in defs) d.type};
+    }();
   }
 
   /// Forces [FetchPolicy.noCache] for a mutation or subscription, regardless
@@ -841,7 +858,11 @@ class GraphQLClient {
     try {
       final effectiveErrorPolicy = req.errorPolicy ?? defaultErrorPolicy;
       final response = await request(req, cancelToken: cancelToken).firstWhere(
-        (r) => !r.loading || r.data != null || r.hasErrors,
+        // An optimistic emission is a placeholder for UI watchers, never the
+        // answer: wait for the cache/network result behind it.
+        (r) =>
+            r.source != ResponseSource.optimistic &&
+            (!r.loading || r.data != null || r.hasErrors),
         orElse: () => throw const AppServerException(
           message: 'No response received from GraphQL server.',
         ),
@@ -1014,26 +1035,47 @@ class GraphQLClient {
   }) async* {
     final policy = _resolveFetchPolicy(req, defaultFetchPolicy);
 
-    if (req.optimisticResponse != null) {
-      cache.recordOptimistic(req, req.optimisticResponse as TData);
-      yield GraphQLResponse<TData>(
-        data: req.optimisticResponse,
-        source: ResponseSource.optimistic,
-        loading: true,
-      );
-    }
-
-    switch (policy) {
-      case FetchPolicy.cacheOnly:
+    final hasOptimistic = req.optimisticResponse != null;
+    try {
+      if (hasOptimistic) {
+        cache.recordOptimistic(req, req.optimisticResponse as TData);
         yield GraphQLResponse<TData>(
-          data: cache.readQuery(req),
-          source: ResponseSource.cache,
+          data: req.optimisticResponse,
+          source: ResponseSource.optimistic,
+          loading: true,
         );
-        break;
+      }
 
-      case FetchPolicy.cacheFirst:
-        final cached = cache.readQuery(req);
-        if (cached == null) {
+      switch (policy) {
+        case FetchPolicy.cacheOnly:
+          yield GraphQLResponse<TData>(
+            data: cache.readQuery(req),
+            source: ResponseSource.cache,
+          );
+          break;
+
+        case FetchPolicy.cacheFirst:
+          final cached = cache.readQuery(req);
+          if (cached == null) {
+            yield* _fetchFromNetwork(
+              req,
+              cancelToken: cancelToken,
+              statusNotifier: statusNotifier,
+              resubscribeVariables: resubscribeVariables,
+            );
+            break;
+          }
+          final staleTime = req.staleTime ?? defaultStaleTime;
+          final writtenAt = cache.writtenAt(req);
+          final isFresh =
+              writtenAt != null &&
+              DateTime.now().difference(writtenAt) < staleTime;
+          yield GraphQLResponse<TData>(
+            data: cached,
+            source: ResponseSource.cache,
+            loading: !isFresh,
+          );
+          if (isFresh) break;
           yield* _fetchFromNetwork(
             req,
             cancelToken: cancelToken,
@@ -1041,64 +1083,46 @@ class GraphQLClient {
             resubscribeVariables: resubscribeVariables,
           );
           break;
-        }
-        final staleTime = req.staleTime ?? defaultStaleTime;
-        final writtenAt = cache.writtenAt(req);
-        final isFresh =
-            writtenAt != null &&
-            DateTime.now().difference(writtenAt) < staleTime;
-        yield GraphQLResponse<TData>(
-          data: cached,
-          source: ResponseSource.cache,
-          loading: !isFresh,
-        );
-        if (isFresh) break;
-        yield* _fetchFromNetwork(
-          req,
-          cancelToken: cancelToken,
-          statusNotifier: statusNotifier,
-          resubscribeVariables: resubscribeVariables,
-        );
-        break;
 
-      case FetchPolicy.cacheAndNetwork:
-        final cached = cache.readQuery(req);
-        if (cached != null) {
-          yield GraphQLResponse<TData>(
-            data: cached,
-            source: ResponseSource.cache,
-            loading: true,
+        case FetchPolicy.cacheAndNetwork:
+          final cached = cache.readQuery(req);
+          if (cached != null) {
+            yield GraphQLResponse<TData>(
+              data: cached,
+              source: ResponseSource.cache,
+              loading: true,
+            );
+          }
+          yield* _fetchFromNetwork(
+            req,
+            cancelToken: cancelToken,
+            statusNotifier: statusNotifier,
+            resubscribeVariables: resubscribeVariables,
           );
-        }
-        yield* _fetchFromNetwork(
-          req,
-          cancelToken: cancelToken,
-          statusNotifier: statusNotifier,
-          resubscribeVariables: resubscribeVariables,
-        );
-        break;
+          break;
 
-      case FetchPolicy.networkOnly:
-        yield* _fetchFromNetwork(
-          req,
-          cancelToken: cancelToken,
-          statusNotifier: statusNotifier,
-          resubscribeVariables: resubscribeVariables,
-        );
-        break;
+        case FetchPolicy.networkOnly:
+          yield* _fetchFromNetwork(
+            req,
+            cancelToken: cancelToken,
+            statusNotifier: statusNotifier,
+            resubscribeVariables: resubscribeVariables,
+          );
+          break;
 
-      case FetchPolicy.noCache:
-        yield* _executeNetworkRequest(
-          req,
-          cancelToken: cancelToken,
-          statusNotifier: statusNotifier,
-          resubscribeVariables: resubscribeVariables,
-        );
-        break;
-    }
-
-    if (req.optimisticResponse != null) {
-      cache.removeOptimistic(req.requestId);
+        case FetchPolicy.noCache:
+          yield* _executeNetworkRequest(
+            req,
+            cancelToken: cancelToken,
+            statusNotifier: statusNotifier,
+            resubscribeVariables: resubscribeVariables,
+          );
+          break;
+      }
+    } finally {
+      // Runs on completion, error, and consumer cancellation alike — a
+      // leaked optimistic layer would shadow real data indefinitely.
+      if (hasOptimistic) cache.removeOptimistic(req.requestId);
     }
   }
 
@@ -1450,13 +1474,26 @@ class GraphQLClient {
             (res) {
               if (cancelled) return;
               try {
-                controller.add(
-                  GraphQLResponse<TData>(
-                    data: res.data != null ? req.parseData(res.data!) : null,
-                    errors: mapGraphQLErrors(res.errors),
-                    source: ResponseSource.network,
-                  ),
+                final response = GraphQLResponse<TData>(
+                  data: res.data != null ? req.parseData(res.data!) : null,
+                  errors: mapGraphQLErrors(res.errors),
+                  source: ResponseSource.network,
                 );
+                // A mutation/subscription result isn't cached as a query, but
+                // the entities in it are — so queries showing them update in
+                // place. Written before add(): a listener may cancel as soon
+                // as it receives the event.
+                final target = cache;
+                if (target is ResultWritingCache &&
+                    response.data != null &&
+                    !response.hasErrors &&
+                    (_isMutation(gqlReq) || _isSubscription(gqlReq))) {
+                  (target as ResultWritingCache).writeResult(
+                    req,
+                    response.data as TData,
+                  );
+                }
+                controller.add(response);
               } catch (e, st) {
                 if (!done.isCompleted) done.completeError(e, st);
                 current?.cancel();

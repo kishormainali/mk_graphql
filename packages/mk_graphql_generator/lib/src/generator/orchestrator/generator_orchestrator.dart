@@ -8,6 +8,7 @@ import 'package:recase/recase.dart';
 import 'package:dart_style/dart_style.dart';
 import '../../cache/generator_cache.dart';
 import '../../parser/graphql_parser.dart';
+import '../../parser/schema_memo.dart';
 import '../dart_codegen.dart' as codegen;
 import '../schema/schema_generator.dart';
 import '../schema/schema_utility_generator.dart';
@@ -190,7 +191,7 @@ class GeneratorOrchestrator {
       schemaParsed = parsed; // schema IS its own type source
     } else if (schemaContent != null && schemaContent.isNotEmpty) {
       try {
-        schemaParsed = ParsedGraphQLDocument.parse(schemaContent);
+        schemaParsed = SchemaMemo.parse(schemaContent);
       } catch (e) {
         stderr.writeln(
           'mk_graphql_generator: failed to parse schema for $inputPath '

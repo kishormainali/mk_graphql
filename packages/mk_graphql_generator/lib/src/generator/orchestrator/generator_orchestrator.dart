@@ -8,6 +8,7 @@ import 'package:recase/recase.dart';
 import 'package:dart_style/dart_style.dart';
 import '../../cache/generator_cache.dart';
 import '../../parser/graphql_parser.dart';
+import '../../parser/inline_fragment_types.dart';
 import '../../parser/schema_memo.dart';
 import '../dart_codegen.dart' as codegen;
 import '../schema/schema_generator.dart';
@@ -55,15 +56,31 @@ typedef _GenContext = ({
   Set<String> sharedModelNames,
 });
 
-/// What [GeneratorOrchestrator._generateOperations] produced, in the shape
-/// [GeneratorOrchestrator._generateRootBarrel] needs to assemble the root
-/// barrel file around it.
+/// What [GeneratorOrchestrator._generateOperations] produced, for
+/// [GeneratorOrchestrator._generateRootBarrel] to assemble into the file's
+/// library: the operation, fragment and request classes, and the
+/// `GraphQLClient` extension.
 typedef _OperationsResult = ({
+  String classesText,
   String fileOpExtensionsText,
-  List<({String exportPath, List<String> modelClasses})> opExports,
-  Set<String> fragmentClassNames,
-  String fragmentsFilePath,
 });
+
+/// Hands out the class names of one generated library, which must be unique
+/// across every operation and fragment of a file.
+class _ClassNames {
+  final _taken = <String>{};
+
+  void reserve(Iterable<String> names) => _taken.addAll(names);
+
+  /// [preferred], numbered if another class already has that name.
+  String claim(String preferred) {
+    var name = preferred;
+    for (var i = 2; !_taken.add(name); i++) {
+      name = '$preferred$i';
+    }
+    return name;
+  }
+}
 
 /// One selection of a field, with the `@include`/`@skip` directives on it and
 /// on every fragment between it and the selection set being collected.
@@ -86,8 +103,8 @@ class GeneratorOrchestrator {
     Map<String, String> customScalars = const {},
     bool useCache = true,
     // Reuses an already-parsed document instead of parsing [content] again
-    // on a [GeneratorCache] miss — see [computeOutputPaths]'s matching
-    // parameter for why [MkGraphQLBuilder] has one available to pass here.
+    // on a [GeneratorCache] miss — [MkGraphQLBuilder] has one from
+    // validating it.
     ParsedGraphQLDocument? preParsed,
   }) async {
     // Only process .graphql or .gql files
@@ -131,8 +148,7 @@ class GeneratorOrchestrator {
         _generateSchemaUtilitiesCode(ctx, customScalars: customScalars);
 
     // 5. Operations from feature .graphql / .gql files
-    final ops = _generateOperations(ctx, files,
-        packageName: packageName, customScalars: customScalars);
+    final ops = _generateOperations(ctx, customScalars: customScalars);
 
     // 6. Root barrel file: generated/{fileName}.gql.dart
     _generateRootBarrel(
@@ -168,9 +184,7 @@ class GeneratorOrchestrator {
     final fileName = p.basenameWithoutExtension(inputPath);
     final resolvedSchemaPath =
         schemaPath ?? p.join(p.dirname(inputPath), 'schema.graphql');
-    final isSchemaFile = (schemaPath != null &&
-            p.normalize(inputPath) == p.normalize(schemaPath)) ||
-        fileName == 'schema';
+    final isSchemaFile = _isSchemaFile(inputPath, schemaPath);
 
     final schemaDir = p.dirname(resolvedSchemaPath);
     final inputDir = p.dirname(inputPath);
@@ -355,7 +369,12 @@ class GeneratorOrchestrator {
           name: NameNode(value: 'Mutation'), fields: []),
     );
 
-    if (queryType.fields.isEmpty && mutationType.fields.isEmpty) {
+    final hasSubscriptions = ctx.parsed.objectTypes.any(
+      (o) => o.name.value == 'Subscription' && o.fields.isNotEmpty,
+    );
+    if (queryType.fields.isEmpty &&
+        mutationType.fields.isEmpty &&
+        !hasSubscriptions) {
       return '';
     }
 
@@ -370,31 +389,42 @@ class GeneratorOrchestrator {
     );
   }
 
-  /// Feature-file work: for every operation in [ctx.parsed], emits its Vars
-  /// file, selection-scoped response model(s), Req file, and per-operation
-  /// barrel directly into [files], and accumulates the shared fragments
-  /// file (if any named fragment was actually spread) plus everything
-  /// [_generateRootBarrel] needs to wire the root barrel around all of it.
+  /// Feature-file work: every operation in [ctx.parsed] contributes its Vars,
+  /// selection-scoped response models and Req class, plus a client extension;
+  /// spread fragments contribute their shared classes once.
   static _OperationsResult _generateOperations(
-    _GenContext ctx,
-    Map<String, String> files, {
-    String? packageName,
+    _GenContext ctx, {
     Map<String, String> customScalars = const {},
   }) {
-    final opExports = <({String exportPath, List<String> modelClasses})>[];
+    final classesBuffer = StringBuffer();
     final fileOpExtensions = StringBuffer();
 
     // Named fragments in this file are the only sanctioned way a response
-    // model is shared across operations — generated once, on first use,
-    // into generated/fragments/fragments.dart.
+    // model is shared across operations — generated once, on first use.
+    final fragmentTypes = InlineFragmentTypes(
+      objectTypes: ctx.schemaObjectTypesByName,
+      interfaceTypes: ctx.schemaInterfaceTypesByName,
+    );
     final fragmentsByName = <String, FragmentDefinitionNode>{
-      for (final f in ctx.parsed.fragments) f.name.value: f,
+      for (final f in ctx.parsed.fragments)
+        f.name.value: fragmentTypes.fragment(f),
     };
+    final operations = [
+      for (final op in ctx.parsed.operations) fragmentTypes.operation(op),
+    ];
     final fragmentModelCache = <String, String>{};
-    final fragmentClassNames = <String>{};
+    final fragmentClassNames = <String, String>{};
     final fragmentsBuffer = StringBuffer();
-    final fragmentsDirPath = p.join(ctx.inputDir, 'generated', 'fragments');
-    final fragmentsFilePath = p.join(fragmentsDirPath, 'fragments.dart');
+
+    // Fixed names are reserved first, so a nested selection class that would
+    // spell the same is numbered instead of replacing one.
+    final classNames = _ClassNames()
+      ..reserve([
+        for (final op in operations)
+          for (final suffix in ['Vars', 'Model', 'Req'])
+            '${(op.name?.value ?? 'AnonymousOperation').pascalCase}$suffix',
+        for (final name in fragmentsByName.keys) '${name.pascalCase}Fragment',
+      ]);
 
     if (ctx.parsed.operations.isNotEmpty) {
       final extClassName = '${ctx.fileName.pascalCase}GraphQLClientExtension';
@@ -402,33 +432,18 @@ class GeneratorOrchestrator {
           '/// Auto-generated Client Extension for operations in ${ctx.fileName}');
       fileOpExtensions.writeln('extension $extClassName on GraphQLClient {');
 
-      for (final op in ctx.parsed.operations) {
-        final sharedClassNames = <String>{};
+      for (final op in operations) {
+        final sharedClassNames = <String, String>{};
 
         final rawName = op.name?.value ?? 'AnonymousOperation';
         final name = rawName.pascalCase;
         final methodName = rawName.camelCase;
-        final opDir = rawName.snakeCase;
 
         final varsClassName = '${name}Vars';
         final modelClassName = '${name}Model';
         final reqClassName = '${name}Req';
 
-        // Paths for relative imports inside generated/{opDir}/
-        final targetOpDir = p.join(ctx.inputDir, 'generated', opDir);
-        final schemaInputsPath =
-            p.join(ctx.resolvedSharedDir, 'inputs', 'inputs.dart');
-        final schemaEnumsPath =
-            p.join(ctx.resolvedSharedDir, 'enums', 'enums.dart');
-
-        final sharedInputImport =
-            _importFor(packageName, schemaInputsPath, targetOpDir);
-        final sharedEnumImport =
-            _importFor(packageName, schemaEnumsPath, targetOpDir);
-        final fragmentsImport =
-            _importFor(packageName, fragmentsFilePath, targetOpDir);
-
-        // 5a. Vars file
+        // 5a. Vars class
         final varFields = <String, FieldTypeInfo>{};
         for (final v in op.variableDefinitions) {
           final rawVarName = v.variable.name.value;
@@ -449,30 +464,12 @@ class GeneratorOrchestrator {
             defaultValue: defVal,
           );
         }
-        final varBodyBuffer = StringBuffer();
         _generateFreezedClassWithTypes(
           className: varsClassName,
           fields: varFields,
-          buffer: varBodyBuffer,
+          buffer: classesBuffer,
           includeIfNull: false,
         );
-        final varBody = varBodyBuffer.toString();
-
-        final varBuffer = StringBuffer();
-        varBuffer.writeln('// GENERATED CODE - DO NOT MODIFY BY HAND');
-        varBuffer.writeln('// ignore_for_file: type=lint');
-        varBuffer.writeln(
-            "import 'package:freezed_annotation/freezed_annotation.dart';");
-        if (_referencesAny(varBody, ctx.inputNames))
-          varBuffer.writeln("import '$sharedInputImport';");
-        if (_referencesAny(varBody, ctx.enumNames))
-          varBuffer.writeln("import '$sharedEnumImport';");
-        varBuffer.writeln();
-        varBuffer.writeln("part '${opDir}_var.freezed.dart';");
-        varBuffer.writeln("part '${opDir}_var.g.dart';");
-        varBuffer.writeln();
-        varBuffer.write(varBody);
-        files['generated/$opDir/${opDir}_var.dart'] = varBuffer.toString();
 
         // 5b. Selection models + root operation model
         //
@@ -578,6 +575,7 @@ class GeneratorOrchestrator {
               fragmentModelCache: fragmentModelCache,
               fragmentClassNames: fragmentClassNames,
               fragmentsBuffer: fragmentsBuffer,
+              classNames: classNames,
             );
 
             final isRequired = !hasConditionalDirective &&
@@ -609,56 +607,14 @@ class GeneratorOrchestrator {
         }
 
         // Always generate the operation-level data class (e.g. GetUserModel)
-        sharedClassNames.add(modelClassName);
         _generateFreezedClassWithTypes(
           className: modelClassName,
           fields: rootFields,
           buffer: selectionBuffer,
         );
+        classesBuffer.write(selectionBuffer);
 
-        final hasOpModel = selectionBuffer.isNotEmpty;
-        if (hasOpModel) {
-          final modelBody = selectionBuffer.toString();
-          final modelBuffer = StringBuffer();
-          modelBuffer.writeln('// GENERATED CODE - DO NOT MODIFY BY HAND');
-          modelBuffer.writeln('// ignore_for_file: type=lint');
-          modelBuffer.writeln(
-              "import 'package:freezed_annotation/freezed_annotation.dart';");
-          if (_referencesAny(modelBody, ctx.inputNames))
-            modelBuffer.writeln("import '$sharedInputImport';");
-          if (_referencesAny(modelBody, ctx.enumNames))
-            modelBuffer.writeln("import '$sharedEnumImport';");
-          if (_referencesAny(modelBody, fragmentClassNames))
-            modelBuffer.writeln("import '$fragmentsImport';");
-          modelBuffer.writeln();
-          modelBuffer.writeln("part '${opDir}_model.freezed.dart';");
-          modelBuffer.writeln("part '${opDir}_model.g.dart';");
-          modelBuffer.writeln();
-          modelBuffer.writeln(modelBody);
-          files['generated/$opDir/${opDir}_model.dart'] =
-              modelBuffer.toString();
-        }
-
-        // 5c. Request file
-        // Req classes only reference the local VarsClassName/ModelClassName
-        // (imported below) — never the shared models/inputs/enums barrels
-        // directly — so those barrel imports are never needed here.
-        final reqBuffer = StringBuffer();
-        reqBuffer.writeln('// GENERATED CODE - DO NOT MODIFY BY HAND');
-        reqBuffer.writeln('// ignore_for_file: type=lint');
-        reqBuffer.writeln(
-            "import 'package:freezed_annotation/freezed_annotation.dart';");
-        reqBuffer.writeln("import 'package:mk_graphql/mk_graphql.dart';");
-        reqBuffer.writeln(
-            "import '${_importFor(packageName, p.join(targetOpDir, '${opDir}_var.dart'), targetOpDir)}';");
-        if (hasOpModel) {
-          reqBuffer.writeln(
-              "import '${_importFor(packageName, p.join(targetOpDir, '${opDir}_model.dart'), targetOpDir)}';");
-        }
-        reqBuffer.writeln();
-        reqBuffer.writeln("part '${opDir}_req.freezed.dart';");
-        reqBuffer.writeln();
-
+        // 5c. Request class
         // The request document sent over the wire must also carry the text
         // of every fragment this operation (transitively) spreads — the
         // server has no idea what `...ContinentBasic` means otherwise.
@@ -676,29 +632,8 @@ class GeneratorOrchestrator {
           docStr: opDoc,
           operationName: rawName,
           parseDataExpr: '$modelClassName.fromJson(json)',
-          buffer: reqBuffer,
+          buffer: classesBuffer,
         );
-        files['generated/$opDir/${opDir}_req.dart'] = reqBuffer.toString();
-
-        // 5d. Operation barrel
-        final opBarrelBuffer = StringBuffer();
-        opBarrelBuffer.writeln('// GENERATED CODE - DO NOT MODIFY BY HAND');
-        opBarrelBuffer.writeln('// ignore_for_file: type=lint');
-        opBarrelBuffer.writeln("export '${opDir}_var.dart';");
-        if (hasOpModel) opBarrelBuffer.writeln("export '${opDir}_model.dart';");
-        opBarrelBuffer.writeln("export '${opDir}_req.dart';");
-        files['generated/$opDir/$opDir.dart'] = opBarrelBuffer.toString();
-
-        final modelClasses = hasOpModel
-            ? RegExp(r'abstract class\s+([A-Za-z0-9_]+)')
-                .allMatches(selectionBuffer.toString())
-                .map((m) => m.group(1)!)
-                .toList()
-            : <String>[];
-        opExports.add((
-          exportPath: "export '$opDir/$opDir.dart';",
-          modelClasses: modelClasses,
-        ));
 
         // 5e. Client extension methods
         final opArgs = <String, FieldTypeInfo>{};
@@ -731,53 +666,20 @@ class GeneratorOrchestrator {
 
       fileOpExtensions.writeln('}');
       fileOpExtensions.writeln();
-
-      // Emit the shared fragments file, if any named fragment was actually
-      // spread by one of this file's operations.
-      if (fragmentClassNames.isNotEmpty) {
-        final fragmentsBody = fragmentsBuffer.toString();
-        final fragmentsFileBuffer = StringBuffer();
-        fragmentsFileBuffer
-            .writeln('// GENERATED CODE - DO NOT MODIFY BY HAND');
-        fragmentsFileBuffer.writeln('// ignore_for_file: type=lint');
-        fragmentsFileBuffer.writeln(
-            "import 'package:freezed_annotation/freezed_annotation.dart';");
-        final fragInputsImport = _importFor(
-            packageName,
-            p.join(ctx.resolvedSharedDir, 'inputs', 'inputs.dart'),
-            fragmentsDirPath);
-        final fragEnumsImport = _importFor(
-            packageName,
-            p.join(ctx.resolvedSharedDir, 'enums', 'enums.dart'),
-            fragmentsDirPath);
-        if (_referencesAny(fragmentsBody, ctx.inputNames))
-          fragmentsFileBuffer.writeln("import '$fragInputsImport';");
-        if (_referencesAny(fragmentsBody, ctx.enumNames))
-          fragmentsFileBuffer.writeln("import '$fragEnumsImport';");
-        fragmentsFileBuffer.writeln();
-        fragmentsFileBuffer.writeln("part 'fragments.freezed.dart';");
-        fragmentsFileBuffer.writeln("part 'fragments.g.dart';");
-        fragmentsFileBuffer.writeln();
-        fragmentsFileBuffer.write(fragmentsBody);
-        files['generated/fragments/fragments.dart'] =
-            fragmentsFileBuffer.toString();
-      }
     }
 
+    classesBuffer.write(fragmentsBuffer);
+
     return (
+      classesText: classesBuffer.toString(),
       fileOpExtensionsText: fileOpExtensions.toString(),
-      opExports: opExports,
-      fragmentClassNames: fragmentClassNames,
-      fragmentsFilePath: fragmentsFilePath,
     );
   }
 
-  /// Assembles the root barrel file (`generated/{fileName}.gql.dart`, or
-  /// `{sharedPrefix}{fileName}.gql.dart` for the schema file itself) —
-  /// schema-type exports, per-operation exports (with duplicate-symbol
-  /// `hide` clauses when two operations both reused the same fragment
-  /// class), the schema utilities `part`s, and the client extension —
-  /// directly into [files].
+  /// Assembles the file's library (`generated/{fileName}.gql.dart`, or
+  /// `{sharedPrefix}{fileName}.gql.dart` for the schema file itself): shared
+  /// schema-type imports and exports, the `part`s, the schema utilities, the
+  /// operation classes and the client extension — directly into [files].
   static void _generateRootBarrel(
     _GenContext ctx,
     Map<String, String> files, {
@@ -785,135 +687,115 @@ class GeneratorOrchestrator {
     required _OperationsResult ops,
     String? packageName,
   }) {
-    // Whether this barrel's own generated code (schema utilities + client
-    // extension methods) actually references enum/input/model type names
-    // directly — used to decide which imports (not exports, which stay
-    // unconditional for barrel convenience) are actually needed.
-    final rootUsageText = schemaUtilCode + ops.fileOpExtensionsText;
-
-    final rootBarrelBuffer = StringBuffer();
-    rootBarrelBuffer.writeln('// GENERATED CODE - DO NOT MODIFY BY HAND');
-    rootBarrelBuffer.writeln('// ignore_for_file: type=lint');
-    if (schemaUtilCode.isNotEmpty) {
-      rootBarrelBuffer.writeln(
-          "import 'package:freezed_annotation/freezed_annotation.dart';");
-    }
-    if (schemaUtilCode.isNotEmpty || ops.fileOpExtensionsText.isNotEmpty) {
-      rootBarrelBuffer.writeln("import 'package:mk_graphql/mk_graphql.dart';");
-    }
+    final classes = schemaUtilCode + ops.classesText;
+    // What this library's own code refers to — decides which imports (not
+    // exports, which stay unconditional for convenience) are needed.
+    final usage = classes + ops.fileOpExtensionsText;
 
     final targetGeneratedDir = ctx.isSchemaFile
         ? ctx.resolvedSharedDir
         : p.join(ctx.inputDir, 'generated');
-    final schemaModelsPath =
-        p.join(ctx.resolvedSharedDir, 'models', 'models.dart');
-    final schemaInputsPath =
-        p.join(ctx.resolvedSharedDir, 'inputs', 'inputs.dart');
-    final schemaEnumsPath =
-        p.join(ctx.resolvedSharedDir, 'enums', 'enums.dart');
+    String shared(String category) => ctx.isSchemaFile
+        ? '$category/$category.dart'
+        : _importFor(
+            packageName,
+            p.join(ctx.resolvedSharedDir, category, '$category.dart'),
+            targetGeneratedDir,
+          );
+    // (category, type names it declares, whether the schema declares any)
+    final categories = [
+      (
+        'enums',
+        ctx.enumNames,
+        ctx.isSchemaFile
+            ? ctx.parsed.enumTypes.isNotEmpty
+            : ctx.enumNames.isNotEmpty,
+      ),
+      (
+        'inputs',
+        ctx.inputNames,
+        ctx.isSchemaFile
+            ? ctx.parsed.inputTypes.isNotEmpty
+            : ctx.inputNames.isNotEmpty,
+      ),
+      (
+        'models',
+        ctx.sharedModelNames,
+        ctx.isSchemaFile
+            ? ctx.parsed.objectTypes.any((o) => !const [
+                  'Query',
+                  'Mutation',
+                  'Subscription'
+                ].contains(o.name.value))
+            : ctx.sharedModelNames.isNotEmpty,
+      ),
+    ];
 
-    final barrelModelImport =
-        _importFor(packageName, schemaModelsPath, targetGeneratedDir);
-    final barrelInputImport =
-        _importFor(packageName, schemaInputsPath, targetGeneratedDir);
-    final barrelEnumImport =
-        _importFor(packageName, schemaEnumsPath, targetGeneratedDir);
+    final buffer = StringBuffer();
+    buffer.writeln('// GENERATED CODE - DO NOT MODIFY BY HAND');
+    buffer.writeln('// ignore_for_file: type=lint');
 
-    if (ctx.isSchemaFile) {
-      if (ctx.parsed.enumTypes.isNotEmpty) {
-        if (_referencesAny(rootUsageText, ctx.enumNames))
-          rootBarrelBuffer.writeln("import '$barrelEnumImport';");
-        rootBarrelBuffer.writeln("export 'enums/enums.dart';");
-      }
-      if (ctx.parsed.inputTypes.isNotEmpty) {
-        if (_referencesAny(rootUsageText, ctx.inputNames))
-          rootBarrelBuffer.writeln("import '$barrelInputImport';");
-        rootBarrelBuffer.writeln("export 'inputs/inputs.dart';");
-      }
-      if (ctx.parsed.objectTypes
-          .where((o) =>
-              o.name.value != 'Query' &&
-              o.name.value != 'Mutation' &&
-              o.name.value != 'Subscription')
-          .isNotEmpty) {
-        if (_referencesAny(rootUsageText, ctx.sharedModelNames))
-          rootBarrelBuffer.writeln("import '$barrelModelImport';");
-        rootBarrelBuffer.writeln("export 'models/models.dart';");
-      }
-    } else {
-      if (ctx.enumNames.isNotEmpty) {
-        if (_referencesAny(rootUsageText, ctx.enumNames)) {
-          rootBarrelBuffer.writeln("import '$barrelEnumImport';");
-        }
-        rootBarrelBuffer.writeln("export '$barrelEnumImport';");
-      }
-      if (ctx.inputNames.isNotEmpty) {
-        if (_referencesAny(rootUsageText, ctx.inputNames)) {
-          rootBarrelBuffer.writeln("import '$barrelInputImport';");
-        }
-        rootBarrelBuffer.writeln("export '$barrelInputImport';");
-      }
-      if (ctx.sharedModelNames.isNotEmpty) {
-        if (_referencesAny(rootUsageText, ctx.sharedModelNames)) {
-          rootBarrelBuffer.writeln("import '$barrelModelImport';");
-        }
-        rootBarrelBuffer.writeln("export '$barrelModelImport';");
-      }
-      if (ops.fragmentClassNames.isNotEmpty) {
-        final barrelFragmentsExport =
-            _importFor(packageName, ops.fragmentsFilePath, targetGeneratedDir);
-        rootBarrelBuffer.writeln("export '$barrelFragmentsExport';");
-      }
+    // Enum and input names win over same-named exports of mk_graphql (a
+    // schema may well declare `Link` or `Response`); hiding one it doesn't
+    // export is harmless but warns.
+    final hidden = [
+      for (final name in {...ctx.enumNames, ...ctx.inputNames})
+        if (!_runtimeNames.contains(name) && _referencesAny(classes, [name]))
+          name,
+    ]..sort();
+    if (hidden.isNotEmpty) {
+      buffer.writeln('// ignore_for_file: undefined_hidden_name');
     }
 
-    final exportedClassesSoFar = <String>{};
-    for (final opExp in ops.opExports) {
-      final opRelPath = opExp.exportPath
-          .replaceAll('export ', '')
-          .replaceAll(';', '')
-          .replaceAll("'", '')
-          .trim();
-      final opImport = _importFor(packageName,
-          p.join(targetGeneratedDir, opRelPath), targetGeneratedDir);
-      rootBarrelBuffer.writeln("import '$opImport';");
-
-      final duplicates = opExp.modelClasses
-          .where((c) => exportedClassesSoFar.contains(c))
-          .toList();
-      exportedClassesSoFar.addAll(opExp.modelClasses);
-
-      if (duplicates.isNotEmpty) {
-        final hideSymbols = <String>[
-          for (final c in duplicates) ...[
-            c,
-            '\$${c}CopyWith',
-            '${c}Patterns',
-          ],
-        ];
-        rootBarrelBuffer
-            .writeln("export '$opRelPath' hide ${hideSymbols.join(', ')};");
-      } else {
-        rootBarrelBuffer.writeln("export '$opRelPath';");
-      }
+    if (classes.isNotEmpty) {
+      buffer.writeln(
+          "import 'package:freezed_annotation/freezed_annotation.dart';");
+    }
+    if (usage.isNotEmpty) {
+      buffer.writeln("import 'package:mk_graphql/mk_graphql.dart'"
+          "${hidden.isEmpty ? '' : ' hide ${hidden.join(', ')}'};");
     }
 
-    rootBarrelBuffer.writeln();
-    if (schemaUtilCode.isNotEmpty) {
-      rootBarrelBuffer.writeln("part '${ctx.fileName}.gql.freezed.dart';");
-      rootBarrelBuffer.writeln("part '${ctx.fileName}.gql.g.dart';");
-      rootBarrelBuffer.writeln();
-      rootBarrelBuffer.writeln(schemaUtilCode);
+    for (final (category, names, declared) in categories) {
+      if (!declared) continue;
+      // Operation classes never use the schema-wide models, and one may share
+      // a name with an operation's own class.
+      final referring = category == 'models' ? schemaUtilCode : usage;
+      if (_referencesAny(referring, names)) {
+        buffer.writeln("import '${shared(category)}';");
+      }
+      buffer.writeln("export '${shared(category)}';");
+    }
+
+    buffer.writeln();
+    if (classes.isNotEmpty) {
+      buffer.writeln("part '${ctx.fileName}.gql.freezed.dart';");
+      buffer.writeln("part '${ctx.fileName}.gql.g.dart';");
+      buffer.writeln();
+      buffer.write(schemaUtilCode);
+      buffer.write(ops.classesText);
     }
 
     if (ops.fileOpExtensionsText.isNotEmpty) {
-      rootBarrelBuffer.writeln(ops.fileOpExtensionsText);
+      buffer.writeln(ops.fileOpExtensionsText);
     }
 
     final targetBarrelPath = ctx.isSchemaFile
         ? '${ctx.sharedPrefix}${ctx.fileName}.gql.dart'
         : 'generated/${ctx.fileName}.gql.dart';
-    files[targetBarrelPath] = rootBarrelBuffer.toString();
+    files[targetBarrelPath] = buffer.toString();
   }
+
+  /// Names the generated code itself takes from `mk_graphql`.
+  static const _runtimeNames = {
+    'CancelToken',
+    'DocumentNode',
+    'ErrorPolicy',
+    'FetchPolicy',
+    'GraphQLClient',
+    'GraphQLRequest',
+    'RetryOptions',
+  };
 
   /// Caps how many isolates [_formatGeneratedFiles] spawns — profiling
   /// found the actual parallel work available is usually dominated by just
@@ -999,84 +881,12 @@ class GeneratorOrchestrator {
     return formattedFiles;
   }
 
-  /// Computes the list of expected output file paths (relative to [inputPath]'s directory)
-  /// without running expensive code generation, string interpolation, or DartFormatter.
-  static List<String> computeOutputPaths({
-    required String content,
-    required String inputPath,
-    String? schemaPath,
-    String? sharedDir,
-    // Reuses an already-parsed document instead of parsing [content] again —
-    // [MkGraphQLBuilder]'s factory calls this for every `.graphql`/`.gql`
-    // file up front (build_runner requires `buildExtensions` before any
-    // `build()` runs), so passing the parse it already did through to the
-    // later `generateForGraphQLFile` call for the same content avoids
-    // parsing every file twice on every build.
-    ParsedGraphQLDocument? preParsed,
-  }) {
-    if (!inputPath.endsWith('.graphql') && !inputPath.endsWith('.gql')) {
-      return const [];
-    }
-
-    final parsed = preParsed ?? ParsedGraphQLDocument.parse(content);
-    final fileName = p.basenameWithoutExtension(inputPath);
-    final resolvedSchemaPath =
-        schemaPath ?? p.join(p.dirname(inputPath), 'schema.graphql');
-    final isSchemaFile = (schemaPath != null &&
-            p.normalize(inputPath) == p.normalize(schemaPath)) ||
-        fileName == 'schema';
-
-    final schemaDir = p.dirname(resolvedSchemaPath);
-    final inputDir = p.dirname(inputPath);
-    final resolvedSharedDir = sharedDir != null && sharedDir.trim().isNotEmpty
-        ? p.normalize(sharedDir.trim())
-        : p.normalize(p.join(schemaDir, 'generated'));
-    final sharedRelPath = p
-        .normalize(p.relative(resolvedSharedDir, from: inputDir))
-        .replaceAll('\\', '/');
-    final sharedPrefix = sharedRelPath == '.' ? '' : '$sharedRelPath/';
-
-    final outputs = <String>[];
-
-    if (isSchemaFile) {
-      // One fixed path per category — never one per type — so this
-      // schema file's declared build_runner outputs stop depending on how
-      // many enums/inputs/objects it defines. See generateEnums/
-      // generateInputs/generateObjectTypes in schema_generator.dart, which
-      // this must keep matching exactly.
-      if (parsed.enumTypes.isNotEmpty) {
-        outputs.add('${sharedPrefix}enums/enums.dart');
-      }
-      if (parsed.inputTypes.isNotEmpty) {
-        outputs.add('${sharedPrefix}inputs/inputs.dart');
-      }
-      final objectTypes = parsed.objectTypes.where((o) =>
-          o.name.value != 'Query' &&
-          o.name.value != 'Mutation' &&
-          o.name.value != 'Subscription');
-      if (objectTypes.isNotEmpty) {
-        outputs.add('${sharedPrefix}models/models.dart');
-      }
-      outputs.add('${sharedPrefix}$fileName.gql.dart');
-    } else {
-      for (final op in parsed.operations) {
-        final rawName = op.name?.value ?? 'AnonymousOperation';
-        final opDir = rawName.snakeCase;
-        outputs.add('generated/$opDir/${opDir}_var.dart');
-        if (op.selectionSet.selections.isNotEmpty) {
-          outputs.add('generated/$opDir/${opDir}_model.dart');
-        }
-        outputs.add('generated/$opDir/${opDir}_req.dart');
-        outputs.add('generated/$opDir/$opDir.dart');
-      }
-      if (parsed.fragments.isNotEmpty) {
-        outputs.add('generated/fragments/fragments.dart');
-      }
-      outputs.add('generated/$fileName.gql.dart');
-    }
-
-    return outputs;
-  }
+  /// The configured [schemaPath] names the schema; without one, any file
+  /// called `schema` is it.
+  static bool _isSchemaFile(String inputPath, String? schemaPath) =>
+      schemaPath != null
+          ? p.normalize(inputPath) == p.normalize(schemaPath)
+          : p.basenameWithoutExtension(inputPath) == 'schema';
 
   // ---------------------------------------------------------------------------
   // Code generation helpers
@@ -1131,19 +941,24 @@ class GeneratorOrchestrator {
     if (type is NamedTypeNode) {
       return customNamedType;
     } else if (type is ListTypeNode) {
-      return 'List<${_formatTypeStructure(type.type, customNamedType)}>';
+      final element = _formatTypeStructure(type.type, customNamedType);
+      return 'List<$element${type.type.isNonNull ? '' : '?'}>';
     }
     return customNamedType;
   }
 
   /// Returns the sole [FragmentSpreadNode] in [selectionSet] if that spread
   /// is the *only* selection (i.e. the selection is exactly `{ ...Frag }`),
-  /// or `null` otherwise.
+  /// or `null` otherwise. A spread under `@include`/`@skip` doesn't count: the
+  /// shared fragment class would require fields that may be left out.
   static FragmentSpreadNode? _asSoleFragmentSpread(
       SelectionSetNode selectionSet) {
-    if (selectionSet.selections.length == 1 &&
-        selectionSet.selections.first is FragmentSpreadNode) {
-      return selectionSet.selections.first as FragmentSpreadNode;
+    if (selectionSet.selections.length == 1) {
+      final only = selectionSet.selections.first;
+      if (only is FragmentSpreadNode &&
+          _conditionsIn(only.directives).isEmpty) {
+        return only;
+      }
     }
     return null;
   }
@@ -1198,15 +1013,19 @@ class GeneratorOrchestrator {
   /// conditional occurrence's sub-fields, so that occurrence's conditions are
   /// pushed onto them (making them nullable unless another occurrence selects
   /// them unconditionally).
-  ///
-  /// A key selected only once is returned unchanged, so a condition that sits
-  /// only on a surrounding fragment does not yet affect its nullability.
   static FieldNode _mergeFields(
     List<_Occurrence> occurrences,
     Map<String, FragmentDefinitionNode> fragmentsByName,
   ) {
     final first = occurrences.first.field;
-    if (occurrences.length == 1) return first;
+    if (occurrences.length == 1) {
+      final conditions = occurrences.single.conditions;
+      // Nothing inherited from a fragment: the field already says it all.
+      if (conditions.length == _conditionsIn(first.directives).length) {
+        return first;
+      }
+      return _withDirectives(first, conditions, first.selectionSet);
+    }
 
     final differentlyConditioned = occurrences
             .map((o) => (o.conditions.map(printNode).toSet().toList()..sort())
@@ -1237,18 +1056,31 @@ class GeneratorOrchestrator {
     }
 
     final alwaysPresent = occurrences.any((o) => o.conditions.isEmpty);
-    return FieldNode(
-      name: first.name,
-      alias: first.alias,
-      arguments: first.arguments,
-      directives: [
-        for (final d in first.directives)
-          if (!_isCondition(d)) d,
-        if (!alwaysPresent) ...occurrences.first.conditions,
-      ],
-      selectionSet: selectionSet,
+    return _withDirectives(
+      first,
+      alwaysPresent ? const [] : occurrences.first.conditions,
+      selectionSet,
     );
   }
+
+  /// [field] selecting [selectionSet], with [conditions] in place of its own
+  /// `@include`/`@skip`.
+  static FieldNode _withDirectives(
+    FieldNode field,
+    List<DirectiveNode> conditions,
+    SelectionSetNode? selectionSet,
+  ) =>
+      FieldNode(
+        name: field.name,
+        alias: field.alias,
+        arguments: field.arguments,
+        directives: [
+          for (final d in field.directives)
+            if (!_isCondition(d)) d,
+          ...conditions,
+        ],
+        selectionSet: selectionSet,
+      );
 
   static bool _isCondition(DirectiveNode directive) =>
       directive.name.value == 'include' || directive.name.value == 'skip';
@@ -1344,7 +1176,7 @@ class GeneratorOrchestrator {
     required SelectionSetNode selectionSet,
     required String? schemaTypeName,
     required StringBuffer buffer,
-    required Set<String> sharedClassNames,
+    required Map<String, String> sharedClassNames,
     required Set<String> enumNames,
     required Set<String> inputNames,
     required Set<String> scalarNames,
@@ -1354,10 +1186,13 @@ class GeneratorOrchestrator {
     required Map<String, InterfaceTypeDefinitionNode> interfaceTypesByName,
     required Map<String, FragmentDefinitionNode> fragmentsByName,
     required Map<String, String> fragmentModelCache,
-    required Set<String> fragmentClassNames,
+    required Map<String, String> fragmentClassNames,
     required StringBuffer fragmentsBuffer,
+    required _ClassNames classNames,
     String suffix = 'Model',
     List<String> implementsTypes = const [],
+    // Used as the class name as is (already reserved).
+    String? fixedName,
   }) {
     final soleSpread = _asSoleFragmentSpread(selectionSet);
     if (soleSpread != null) {
@@ -1376,13 +1211,16 @@ class GeneratorOrchestrator {
           fragmentModelCache: fragmentModelCache,
           fragmentClassNames: fragmentClassNames,
           fragmentsBuffer: fragmentsBuffer,
+          classNames: classNames,
         );
       }
     }
 
-    final className = '$baseName$suffix';
-    if (sharedClassNames.contains(className)) return className;
-    sharedClassNames.add(className);
+    final preferred = fixedName ?? '$baseName$suffix';
+    final existing = sharedClassNames[preferred];
+    if (existing != null) return existing;
+    final className = fixedName ?? classNames.claim(preferred);
+    sharedClassNames[preferred] = className;
 
     final abstractMembers = _abstractMembers(
       schemaTypeName,
@@ -1414,6 +1252,7 @@ class GeneratorOrchestrator {
         fragmentModelCache: fragmentModelCache,
         fragmentClassNames: fragmentClassNames,
         fragmentsBuffer: fragmentsBuffer,
+        classNames: classNames,
       );
       return className;
     }
@@ -1454,6 +1293,7 @@ class GeneratorOrchestrator {
           fragmentModelCache: fragmentModelCache,
           fragmentClassNames: fragmentClassNames,
           fragmentsBuffer: fragmentsBuffer,
+          classNames: classNames,
         );
         final isRequired = !hasConditionalDirective &&
             (childSchemaFieldDef?.type.isNonNull ?? false);
@@ -1550,7 +1390,7 @@ class GeneratorOrchestrator {
     required String suffix,
     required SelectionSetNode selectionSet,
     required StringBuffer buffer,
-    required Set<String> sharedClassNames,
+    required Map<String, String> sharedClassNames,
     required Set<String> enumNames,
     required Set<String> inputNames,
     required Set<String> scalarNames,
@@ -1560,8 +1400,9 @@ class GeneratorOrchestrator {
     required Map<String, InterfaceTypeDefinitionNode> interfaceTypesByName,
     required Map<String, FragmentDefinitionNode> fragmentsByName,
     required Map<String, String> fragmentModelCache,
-    required Set<String> fragmentClassNames,
+    required Map<String, String> fragmentClassNames,
     required StringBuffer fragmentsBuffer,
+    required _ClassNames classNames,
   }) {
     final common = <SelectionNode>[];
     final byMember = <String, List<SelectionNode>>{};
@@ -1617,6 +1458,7 @@ class GeneratorOrchestrator {
           fragmentModelCache: fragmentModelCache,
           fragmentClassNames: fragmentClassNames,
           fragmentsBuffer: fragmentsBuffer,
+          classNames: classNames,
           suffix: suffix,
           implementsTypes: [className],
         );
@@ -1659,8 +1501,9 @@ class GeneratorOrchestrator {
     required Map<String, InterfaceTypeDefinitionNode> interfaceTypesByName,
     required Map<String, FragmentDefinitionNode> fragmentsByName,
     required Map<String, String> fragmentModelCache,
-    required Set<String> fragmentClassNames,
+    required Map<String, String> fragmentClassNames,
     required StringBuffer fragmentsBuffer,
+    required _ClassNames classNames,
   }) {
     final fragmentName = fragmentDef.name.value;
     final cached = fragmentModelCache[fragmentName];
@@ -1688,7 +1531,9 @@ class GeneratorOrchestrator {
       fragmentModelCache: fragmentModelCache,
       fragmentClassNames: fragmentClassNames,
       fragmentsBuffer: fragmentsBuffer,
+      classNames: classNames,
       suffix: 'Fragment',
+      fixedName: className,
     );
 
     return className;

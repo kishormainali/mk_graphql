@@ -11,7 +11,7 @@ An ultra-fast, intelligent `build_runner` code generator for [`mk_graphql`](http
 
 ## ✨ Features
 
-- ⚡ **Lightning-Fast Generation**: Two-tier caching (memory + disk) with microsecond output path computation so `build_runner` never hangs.
+- ⚡ **Lightning-Fast Generation**: One library per `.graphql` file, two-tier caching (memory + disk), and `watch` support.
 - ❄️ **Modern Freezed Models**: Generates `@freezed` models and `@JsonSerializable` classes for all operations, inputs, and schema models.
 - 🎯 **Direct GraphQLClient Extensions**: Generates typed methods on `GraphQLClient` (e.g. `client.getUser(...)`, `client.getUserStream(...)`, and `client.refetchGetUser(...)`).
 - 🧩 **Shared vs. Partial Models**: Schema models (`{Type}Model`) are strictly non-nullable; queries selecting partial fields generate operation-scoped `{Type}PartialModel` classes.
@@ -246,7 +246,7 @@ GraphQL fields or arguments that match Dart reserved keywords (such as `default`
 ```
 
 ### Conditional Directives (`@include` / `@skip`)
-Fields marked with `@include(if: $flag)` or `@skip(if: $flag)` are generated as nullable (`FieldType?`) in response models even if non-null in the GraphQL schema, preventing runtime deserialization crashes when the server omits them.
+Fields marked with `@include(if: $flag)` or `@skip(if: $flag)`, directly or on a surrounding fragment, are generated as nullable (`FieldType?`) in response models even if non-null in the GraphQL schema, preventing runtime deserialization crashes when the server omits them.
 
 ---
 

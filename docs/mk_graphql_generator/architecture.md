@@ -10,16 +10,16 @@ builder.dart (MkGraphQLBuilder)
        ├─ _resolveGenerationContext   — paths, isSchemaFile, schema-derived name sets
        ├─ _generateSchemaSharedFiles  — SchemaGenerator.generateEnums/generateInputs/generateObjectTypes
        ├─ _generateSchemaUtilitiesCode — SchemaUtilityGenerator.generateSchemaUtilities
-       ├─ _generateOperations         — per-operation generation
+       ├─ _generateOperations         — classes and client methods of every operation in the file
        │    ├─ _resolveSelectionModel / _collectEffectiveFields / _collectUsedFragmentNames
        │    └─ _generateFreezedClassWithTypes / _generateFreezedRequest
        ├─ _generateRootBarrel         — assembles generated/{fileName}.gql.dart
        └─ _formatGeneratedFiles       — DartFormatter, parallelized across isolates (see below)
 ```
 
-`generateForGraphQLFile` is `async` (`Future<GeneratedBundle>`) — required so `_formatGeneratedFiles` can fan formatting out across isolates (each `DartFormatter.format()` call is independent, pure, and CPU-bound; profiling found it dominates generation time, and a schema's root barrel — which bundles every schema utility and every operation's client extension method into one file — is disproportionately expensive to format). `computeOutputPaths` stays synchronous; it never formats anything.
+`generateForGraphQLFile` is `async` (`Future<GeneratedBundle>`) — required so `_formatGeneratedFiles` can fan formatting out across isolates (each `DartFormatter.format()` call is independent, pure, and CPU-bound; profiling found it dominates generation time, and a schema's root barrel — which bundles every schema utility and every operation's client extension method into one file — is disproportionately expensive to format).
 
-`MkGraphQLBuilder` (`lib/builder.dart`) is the `build_runner` entry point. Its `buildExtensions` are computed once at builder construction time by scanning `lib/` and calling `GeneratorOrchestrator.computeOutputPaths` for every `.graphql`/`.gql` file — this lets `build_runner` know the full output set cheaply, without running actual code generation, before any `build()` call happens. The factory also caches the `ParsedGraphQLDocument` it parses during that scan (keyed by exact file content, so a `watch`-mode edit correctly invalidates it) and threads it into both `computeOutputPaths` and the later `generateForGraphQLFile` call via their `preParsed` parameter — avoiding parsing the same unchanged file twice per build.
+`MkGraphQLBuilder` (`lib/builder.dart`) is the `build_runner` entry point. `build_runner` reads a builder's `buildExtensions` once, so they are a function of the configuration alone: every `{dir}/{file}.graphql` produces `{dir}/generated/{file}.gql.dart`, and the schema file also produces the shared `enums`, `inputs` and `models` libraries. Nothing may depend on file contents, and no output may be declared twice — `build_runner` fails the build on either. `test/build_outputs_test.dart` checks both. `build()` parses each file once and hands the result (`preParsed`) to validation and generation.
 
 ## `ParsedGraphQLDocument` (parser)
 
@@ -40,7 +40,7 @@ Static, stateless generation of:
 
 ## `SchemaUtilityGenerator` (schema-driven operations)
 
-Generates, for every field on `Query`/`Mutation`, a `{Field}Vars`/`{Field}Req` pair plus `future`/`stream`/`refetch` extension methods on `GraphQLClient` — independent of whether any `.graphql` operation file selects that field. See [Generated Output](generated-output.md#schema-driven-operations).
+Generates, for every field on `Query`/`Mutation`/`Subscription`, a `{Field}Vars`/`{Field}Req` pair, a `{Field}Data` wrapper the response parses into, and extension methods on `GraphQLClient` that unwrap it — independent of whether any `.graphql` operation file selects that field. See [Generated Output](generated-output.md#schema-driven-operations).
 
 ## `GeneratorOrchestrator` (per-file, per-operation generation)
 
@@ -50,9 +50,9 @@ The largest and most important file (`lib/src/generator/orchestrator/generator_o
 
 `_resolveSelectionModel` is the function that decides what Dart class represents a given selection set. The rule (detailed with examples in [Generated Output](generated-output.md#response-models-are-generated-per-operation)):
 
-1. If the selection is a sole fragment spread (`{ ...X }`), delegate to `_getOrGenerateFragmentModel`, which caches by fragment name (`fragmentModelCache`) so the same fragment always produces the same `{Fragment}Fragment` class no matter how many operations or how many places within one operation spread it.
-2. Otherwise, generate a class named by the selection's **path from the operation root** (`baseName` is threaded down and extended with each child field's pascalCase name), scoped to `sharedClassNames` which is a **fresh set per operation** — so classes never collide across operations, and nothing is shared across operations except via fragments.
-3. `_collectEffectiveFields` flattens `FragmentSpreadNode`/`InlineFragmentNode` selections into one field per response key before generating fields. Every occurrence of a key is merged (`_mergeFields`) so the model carries the union of their sub-selections, whether selected directly or through a fragment. For a merged field, `@include`/`@skip` on the field or on a fragment around it count: the field is conditional only if every occurrence is, and when occurrences are conditioned differently, sub-fields that only a conditional one selects become nullable. A field selected only once ignores conditions placed on a surrounding fragment.
+1. If the selection is a sole fragment spread (`{ ...X }`), delegate to `_getOrGenerateFragmentModel`, which caches by fragment name (`fragmentModelCache`) so the same fragment always produces the same `{Fragment}Fragment` class no matter how many operations or how many places within one operation spread it. A spread with `@include`/`@skip` doesn't count as sole.
+2. Otherwise, generate a class named by the selection's **path from the operation root** (`baseName` is threaded down and extended with each child field's pascalCase name), reused only within one operation (`sharedClassNames` is a fresh map per operation). All classes of a file share one library, so every name is claimed through the file's `_ClassNames`, which numbers a repeat; operation and fragment class names are reserved first. Nothing is shared across operations except via fragments.
+3. `_collectEffectiveFields` flattens `FragmentSpreadNode`/`InlineFragmentNode` selections into one field per response key before generating fields. Every occurrence of a key is merged (`_mergeFields`) so the model carries the union of their sub-selections, whether selected directly or through a fragment. For a merged field, `@include`/`@skip` on the field or on a fragment around it count: the field is conditional only if every occurrence is, and when occurrences are conditioned differently, sub-fields that only a conditional one selects become nullable. A field selected once inherits the conditions of the fragments around it. Before any of this, `InlineFragmentTypes` gives inline fragments without a type condition their enclosing type, because `package:gql` cannot print them.
 4. Each field's Dart nullability/type always comes from the **schema** (`SchemaGenerator.parseFieldType`/`unwrapTypeName`), regardless of which fields are or aren't selected — trimming the selection never changes what "required" means for the fields that remain.
 
 There is deliberately **no** "does this selection satisfy every required field of the schema type" check anymore (an earlier design tried to reuse the schema-wide `{Type}Model` when a selection happened to satisfy it, and generate a scoped fallback otherwise — this produced inconsistent output where cosmetically identical queries generated different response shapes depending on incidental field coverage, and broke when a query legitimately omitted a required field, since `fromJson` on the shared model would then get called for the parts that fit). Always generating a scoped class removes that inconsistency entirely.

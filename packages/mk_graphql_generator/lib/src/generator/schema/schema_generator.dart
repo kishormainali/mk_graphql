@@ -303,7 +303,7 @@ class SchemaGenerator {
           inputNames: inputNames,
           scalarNames: scalarNames,
           customScalars: customScalars);
-      return 'List<$inner>';
+      return 'List<$inner${elementType.isNonNull ? '' : '?'}>';
     }
     return 'dynamic';
   }
@@ -528,15 +528,19 @@ class SchemaGenerator {
     )));
   }
 
-  /// Strips `List<...>` wrappers and a trailing `?` to get the base type
-  /// name, e.g. `List<UserRole?>` → `UserRole`.
+  /// Strips `List<...>` wrappers and `?` markers to get the base type name,
+  /// e.g. `List<List<UserRole?>?>` → `UserRole`.
   static String _unwrapDartType(String dartType) {
     var t = dartType;
-    while (t.startsWith('List<') && t.endsWith('>')) {
-      t = t.substring(5, t.length - 1);
+    while (true) {
+      if (t.endsWith('?')) {
+        t = t.substring(0, t.length - 1);
+      } else if (t.startsWith('List<') && t.endsWith('>')) {
+        t = t.substring(5, t.length - 1);
+      } else {
+        return t;
+      }
     }
-    if (t.endsWith('?')) t = t.substring(0, t.length - 1);
-    return t;
   }
 
   static bool _isPrimitive(String type) {

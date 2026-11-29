@@ -337,11 +337,13 @@ Parameter _operationParam(String rawName, FieldTypeInfo info) {
 /// }
 /// ```
 /// [kind] is `'future'`, `'stream'`, or `'refetch'` — it picks the
-/// `GraphQLClient` method called, the return type wrapper (`Future`/
-/// `Stream`), and two call-shape quirks matched from the pre-code_builder
-/// implementation: refetch has no `fetchPolicy` param (it always forces
-/// `FetchPolicy.networkOnly` internally), and stream declares but never
-/// forwards `cancelToken` (unchanged here — not this migration's job to fix).
+/// `GraphQLClient` method called and the return type wrapper (`Future`/
+/// `Stream`). refetch has no `fetchPolicy` param (it always forces
+/// `FetchPolicy.networkOnly` internally).
+///
+/// When [unwrapField] is set the request's data is an object holding the
+/// result in that field, and the method returns the field
+/// ([modelClassName] is then the field's type).
 Method clientExtensionMethod({
   required String kind,
   required String methodName,
@@ -350,6 +352,7 @@ Method clientExtensionMethod({
   required String varsClassName,
   required Map<String, FieldTypeInfo> args,
   String? docComment,
+  String? unwrapField,
 }) {
   final isRefetch = kind == 'refetch';
   final isStream = kind == 'stream';
@@ -364,7 +367,7 @@ Method clientExtensionMethod({
     if (!isRefetch) 'fetchPolicy: fetchPolicy,',
     'errorPolicy: errorPolicy,',
     'headers: headers,',
-    if (!isStream) 'cancelToken: cancelToken,',
+    'cancelToken: cancelToken,',
   ].join();
 
   return Method((m) => m
@@ -378,7 +381,8 @@ Method clientExtensionMethod({
       _namedParam('headers', type: 'Map<String, String>?'),
       _namedParam('cancelToken', type: 'CancelToken?'),
     ])
-    ..body = Code('return $kind($reqClassName($callArgs));'));
+    ..body = Code('return $kind($reqClassName($callArgs))'
+        '${unwrapField == null ? '' : '.${isStream ? 'map' : 'then'}((data) => data.$unwrapField)'};'));
 }
 
 /// Emits the standard `future`/`Stream`/`refetch` trio of
@@ -394,6 +398,7 @@ String emitOperationMethodTriple({
   required String reqClassName,
   required String varsClassName,
   required Map<String, FieldTypeInfo> args,
+  String? unwrapField,
 }) {
   final refetchMethodName =
       'refetch${methodName[0].toUpperCase()}${methodName.substring(1)}';
@@ -406,6 +411,7 @@ String emitOperationMethodTriple({
       reqClassName: reqClassName,
       varsClassName: varsClassName,
       args: args,
+      unwrapField: unwrapField,
       docComment: 'Future execution for $methodName',
     ),
     clientExtensionMethod(
@@ -415,6 +421,7 @@ String emitOperationMethodTriple({
       reqClassName: reqClassName,
       varsClassName: varsClassName,
       args: args,
+      unwrapField: unwrapField,
       docComment: 'Stream execution for $methodName',
     ),
     clientExtensionMethod(
@@ -424,6 +431,7 @@ String emitOperationMethodTriple({
       reqClassName: reqClassName,
       varsClassName: varsClassName,
       args: args,
+      unwrapField: unwrapField,
       docComment:
           'Refetch execution for $methodName (bypasses cache with FetchPolicy.networkOnly)',
     ),
@@ -443,6 +451,7 @@ String emitSubscriptionMethod({
   required String reqClassName,
   required String varsClassName,
   required Map<String, FieldTypeInfo> args,
+  String? unwrapField,
 }) =>
     emitSpec(clientExtensionMethod(
       kind: 'stream',
@@ -451,5 +460,6 @@ String emitSubscriptionMethod({
       reqClassName: reqClassName,
       varsClassName: varsClassName,
       args: args,
+      unwrapField: unwrapField,
       docComment: 'Subscription stream for $methodName',
     ));

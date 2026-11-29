@@ -32,7 +32,7 @@ void main() {
       expect(models, contains('sealed class NodeModel'));
       expect(models, contains('implements NodeModel'));
 
-      final node = bundle.files['generated/get_node/get_node_model.dart']!;
+      final node = bundle.files['generated/schema.gql.dart']!;
       expect(node, contains('sealed class GetNodeNodeModel'));
       expect(node, contains("'User' => GetNodeNodeUserModel.fromJson"));
       // unselected implementer falls back, keeping the common `id`
@@ -43,9 +43,9 @@ void main() {
           isTrue);
 
       // root field with no selection set returning a union
-      final shapeReq = bundle.files['generated/get_shape/get_shape_req.dart']!;
+      final shapeReq = bundle.files['generated/schema.gql.dart']!;
       expect(shapeReq, contains('... on Circle'));
-      expect(bundle.files['generated/get_shape/get_shape_model.dart']!,
+      expect(bundle.files['generated/schema.gql.dart']!,
           contains('sealed class GetShapeShapeModel'));
     });
 
@@ -66,7 +66,7 @@ void main() {
         ''',
         inputPath: 'schema.graphql',
       );
-      final model = bundle.files['generated/get_thread/get_thread_model.dart']!;
+      final model = bundle.files['generated/schema.gql.dart']!;
       expect(model, contains('sealed class GetThreadThreadBlocksModel'));
       expect(
           model, contains('required List<GetThreadThreadBlocksModel> blocks'));
@@ -74,7 +74,7 @@ void main() {
       expect(model, contains("'TextBlock' =>"));
       // UiBlock isn't selected: falls back instead of throwing
       expect(model, contains('GetThreadThreadBlocksUnknownModel.fromJson'));
-      expect(bundle.files['generated/get_thread/get_thread_req.dart']!,
+      expect(bundle.files['generated/schema.gql.dart']!,
           contains('... on TextBlock'));
     });
 
@@ -97,7 +97,7 @@ void main() {
     });
 
     test(
-        'generates enums/, inputs/, models/, and operation directories for schema.graphql',
+        'generates enums/, inputs/, models/, and one library for schema.graphql',
         () async {
       const graphqlContent = '''
         enum UserRole {
@@ -136,14 +136,9 @@ void main() {
       expect(bundle.files.keys, contains('generated/enums/enums.dart'));
       expect(bundle.files.keys, contains('generated/inputs/inputs.dart'));
       expect(bundle.files.keys, contains('generated/models/models.dart'));
-      expect(
-          bundle.files.keys, contains('generated/get_user/get_user_var.dart'));
-      expect(bundle.files.keys,
-          contains('generated/get_user/get_user_model.dart'));
-      expect(
-          bundle.files.keys, contains('generated/get_user/get_user_req.dart'));
-      expect(bundle.files.keys, contains('generated/get_user/get_user.dart'));
       expect(bundle.files.keys, contains('generated/schema.gql.dart'));
+      // The operation in this file shares the schema file's library.
+      expect(bundle.files, hasLength(4));
 
       // Verify Enum File
       final enumContent = bundle.files['generated/enums/enums.dart']!;
@@ -163,12 +158,12 @@ void main() {
       expect(modelContent, contains('required String id'));
 
       // Verify Operation Vars, Model, & Request
-      final varContent = bundle.files['generated/get_user/get_user_var.dart']!;
+      final varContent = bundle.files['generated/schema.gql.dart']!;
       expect(varContent, contains('@freezed'));
       expect(varContent, contains(r'GetUserVars with _$GetUserVars'));
       expect(varContent, contains('required String id'));
 
-      final reqContent = bundle.files['generated/get_user/get_user_req.dart']!;
+      final reqContent = bundle.files['generated/schema.gql.dart']!;
       expect(reqContent, contains('@freezed'));
       expect(
           reqContent,
@@ -182,7 +177,7 @@ void main() {
       expect(barrelContent, contains("export 'enums/enums.dart';"));
       expect(barrelContent, contains("export 'inputs/inputs.dart';"));
       expect(barrelContent, contains("export 'models/models.dart';"));
-      expect(barrelContent, contains("export 'get_user/get_user.dart';"));
+
       expect(barrelContent,
           contains('extension SchemaGraphQLClientExtension on GraphQLClient'));
       expect(barrelContent, contains('Future<GetUserModel> getUser('));
@@ -227,19 +222,15 @@ void main() {
           bundle.files.keys, isNot(contains('generated/models/models.dart')));
 
       // Non-schema file MUST generate operation files
-      expect(
-          bundle.files.keys, contains('generated/get_user/get_user_var.dart'));
-      expect(bundle.files.keys,
-          contains('generated/get_user/get_user_model.dart'));
-      expect(
-          bundle.files.keys, contains('generated/get_user/get_user_req.dart'));
+      expect(bundle.files.keys, contains('generated/queries.gql.dart'));
+      expect(bundle.files.keys, contains('generated/queries.gql.dart'));
+      expect(bundle.files.keys, contains('generated/queries.gql.dart'));
       expect(bundle.files.keys, contains('generated/queries.gql.dart'));
 
       // `user`'s selection gets its own operation-scoped class rather than
       // reusing the shared UserModel — the op model file needs no import of
       // the shared models barrel at all.
-      final modelContent =
-          bundle.files['generated/get_user/get_user_model.dart']!;
+      final modelContent = bundle.files['generated/queries.gql.dart']!;
       expect(modelContent, contains('class GetUserUserModel'));
       expect(
           modelContent,
@@ -247,7 +238,7 @@ void main() {
               "import '../../../../graphql/generated/models/models.dart';")));
 
       // `id`/`name` are plain scalars, so the vars file needs no shared import.
-      final varContent = bundle.files['generated/get_user/get_user_var.dart']!;
+      final varContent = bundle.files['generated/queries.gql.dart']!;
       expect(
           varContent,
           isNot(contains(
@@ -363,8 +354,7 @@ void main() {
         schemaPath: 'lib/graphql/schema.graphql',
       );
 
-      expect(
-          bundle.files.keys, contains('generated/get_user/get_user_req.dart'));
+      expect(bundle.files.keys, contains('generated/queries.gql.dart'));
       expect(bundle.files.keys, contains('generated/queries.gql.dart'));
     });
 
@@ -407,15 +397,14 @@ void main() {
 
       // The root `user` field always gets its own operation-scoped class,
       // never the shared UserModel.
-      final opModelContent =
-          bundle.files['generated/get_user/get_user_model.dart']!;
+      final opModelContent = bundle.files['generated/queries.gql.dart']!;
       expect(opModelContent, contains('class GetUserUserModel'));
       expect(opModelContent, contains('GetUserUserModel? user'));
       // `role` should resolve to the real shared UserRole enum, not String.
       expect(opModelContent, contains('required UserRole role'));
       expect(opModelContent, isNot(contains('required String role')));
 
-      final reqContent = bundle.files['generated/get_user/get_user_req.dart']!;
+      final reqContent = bundle.files['generated/queries.gql.dart']!;
       expect(reqContent, contains('GetUserModel parseData'));
     });
 
@@ -477,8 +466,7 @@ void main() {
       expect(modelsFile, contains('class UserResponseModel'));
     });
 
-    test(
-        'operation request files never import the shared enums/inputs/models barrels directly',
+    test('an operation library imports only the shared barrels it refers to',
         () async {
       const schemaContent = '''
         enum UserRole {
@@ -512,12 +500,11 @@ void main() {
         schemaContent: schemaContent,
       );
 
-      final reqContent = bundle.files['generated/get_user/get_user_req.dart']!;
-      expect(reqContent, isNot(contains('enums.dart')));
-      expect(reqContent, isNot(contains('inputs.dart')));
-      expect(reqContent, isNot(contains('models.dart')));
-      expect(
-          reqContent, contains("import 'package:mk_graphql/mk_graphql.dart';"));
+      final library = bundle.files['generated/queries.gql.dart']!;
+      expect(library, contains(RegExp(r"import '[^']*enums/enums\.dart';")));
+      expect(library, isNot(contains(RegExp(r"import '[^']*inputs\.dart';"))));
+      expect(library, isNot(contains(RegExp(r"import '[^']*models\.dart';"))));
+      expect(library, contains("import 'package:mk_graphql/mk_graphql.dart'"));
     });
 
     test(
@@ -559,35 +546,23 @@ void main() {
       // `user` gets its own operation-scoped class referencing the shared
       // UserRole enum, so the op model needs a package: import pointing at
       // the schema's generated enums barrel (never the models barrel).
-      final modelContent =
-          bundle.files['generated/get_user/get_user_model.dart']!;
+      final modelContent = bundle.files['generated/queries.gql.dart']!;
       expect(modelContent, contains('class GetUserUserModel'));
       expect(
           modelContent,
           contains(
               "import 'package:my_app/graphql/generated/enums/enums.dart';"));
-      expect(modelContent, isNot(contains('models/models.dart')));
+      expect(
+          modelContent,
+          isNot(contains(
+              "import 'package:my_app/graphql/generated/models/models.dart';")));
       expect(modelContent, isNot(contains('../../')));
 
-      // Same-directory files (req -> var/model) also use package: imports.
-      final reqContent = bundle.files['generated/get_user/get_user_req.dart']!;
+      // The shared barrel exports use package: imports too.
       expect(
-          reqContent,
+          modelContent,
           contains(
-              "import 'package:my_app/features/auth/generated/get_user/get_user_var.dart';"));
-      expect(
-          reqContent,
-          contains(
-              "import 'package:my_app/features/auth/generated/get_user/get_user_model.dart';"));
-
-      // The root barrel's op-folder import and shared barrel exports also
-      // use package: imports.
-      final barrelContent = bundle.files['generated/queries.gql.dart']!;
-      expect(
-          barrelContent,
-          contains(
-              "import 'package:my_app/features/auth/generated/get_user/get_user.dart';"));
-      expect(barrelContent, isNot(contains('../')));
+              "export 'package:my_app/graphql/generated/enums/enums.dart';"));
     });
 
     test(
@@ -648,8 +623,7 @@ void main() {
         schemaContent: schemaContent,
       );
 
-      final varContent =
-          bundle.files['generated/single_upload/single_upload_var.dart']!;
+      final varContent = bundle.files['generated/upload.gql.dart']!;
       expect(varContent, contains('required MultipartFile file'));
     });
 
@@ -681,7 +655,7 @@ void main() {
       final rootBarrel = bundle.files['generated/schema.gql.dart']!;
       expect(rootBarrel, contains('CancelToken? cancelToken'));
 
-      final reqFile = bundle.files['generated/get_me/get_me_req.dart']!;
+      final reqFile = bundle.files['generated/schema.gql.dart']!;
       expect(reqFile, contains('CancelToken? cancelToken'));
     });
 
@@ -778,12 +752,10 @@ void main() {
         schemaContent: schemaContent,
       );
 
-      final varFile = featureBundle
-          .files['generated/get_user_status/get_user_status_var.dart']!;
+      final varFile = featureBundle.files['generated/status.gql.dart']!;
       expect(varFile, contains('@freezed'));
 
-      final reqFile = featureBundle
-          .files['generated/get_user_status/get_user_status_req.dart']!;
+      final reqFile = featureBundle.files['generated/status.gql.dart']!;
       expect(reqFile, contains('CancelToken? cancelToken'));
 
       final barrelFile = featureBundle.files['generated/status.gql.dart']!;
@@ -987,7 +959,7 @@ void main() {
         schemaContent: schema,
       );
 
-      final req1 = bundle1.files['generated/get_user/get_user_req.dart']!;
+      final req1 = bundle1.files['generated/get_user.gql.dart']!;
       expect(req1, contains('id'));
       expect(req1, isNot(contains('email')));
 
@@ -1002,7 +974,7 @@ void main() {
       // Verify new bundle was produced and is not the old cached bundle
       expect(identical(bundle1, bundle2), isFalse);
 
-      final req2 = bundle2.files['generated/get_user/get_user_req.dart']!;
+      final req2 = bundle2.files['generated/get_user.gql.dart']!;
       expect(req2, contains('id'));
       expect(req2, contains('name'));
       expect(req2, contains('email'));
@@ -1024,8 +996,7 @@ void main() {
         schemaContent: schema,
       );
       expect(identical(bundle1, bundle1Cached), isTrue);
-      final req1Cached =
-          bundle1Cached.files['generated/get_user/get_user_req.dart']!;
+      final req1Cached = bundle1Cached.files['generated/get_user.gql.dart']!;
       expect(req1Cached, isNot(contains('email')));
     });
 
@@ -1055,7 +1026,7 @@ void main() {
         inputPath: 'lib/features/search/search.graphql',
       );
 
-      final modelV1 = bundleV1.files['generated/search/search_model.dart']!;
+      final modelV1 = bundleV1.files['generated/search.gql.dart']!;
       expect(modelV1, contains('title'));
       expect(modelV1, isNot(contains('snippet')));
       expect(modelV1, isNot(contains('url')));
@@ -1068,228 +1039,10 @@ void main() {
 
       expect(identical(bundleV1, bundleV2), isFalse);
 
-      final modelV2 = bundleV2.files['generated/search/search_model.dart']!;
+      final modelV2 = bundleV2.files['generated/search.gql.dart']!;
       expect(modelV2, contains('title'));
       expect(modelV2, contains('snippet'));
       expect(modelV2, contains('url'));
-    });
-  });
-
-  group('computeOutputPaths Tests', () {
-    test(
-        'computes fast expected output paths for schema file without full code generation',
-        () async {
-      const schemaContent = '''
-        enum Status { ACTIVE, INACTIVE }
-        input CreateUserInput { name: String! }
-        type User { id: ID! }
-      ''';
-
-      final paths = GeneratorOrchestrator.computeOutputPaths(
-        content: schemaContent,
-        inputPath: 'lib/schema.graphql',
-        schemaPath: 'lib/schema.graphql',
-      );
-
-      expect(paths, contains('generated/enums/enums.dart'));
-      expect(paths, contains('generated/inputs/inputs.dart'));
-      expect(paths, contains('generated/models/models.dart'));
-      expect(paths, contains('generated/schema.gql.dart'));
-      // No per-type paths (generated/enums/status_enum.dart, etc.) — the
-      // schema file's declared output set stops growing with its type
-      // count, which is the actual fix. See the "computeOutputPaths Tests"
-      // group's other two tests for the end-to-end proof.
-      expect(paths, hasLength(4));
-    });
-
-    test('computes fast expected output paths for operation file', () async {
-      const opContent = '''
-        query GetUser {
-          user { id }
-        }
-        mutation UpdateUser {
-          updateUser { id }
-        }
-      ''';
-
-      final paths = GeneratorOrchestrator.computeOutputPaths(
-        content: opContent,
-        inputPath: 'lib/features/user/user_operations.graphql',
-        schemaPath: 'lib/schema.graphql',
-      );
-
-      expect(paths, contains('generated/get_user/get_user_var.dart'));
-      expect(paths, contains('generated/get_user/get_user_model.dart'));
-      expect(paths, contains('generated/get_user/get_user_req.dart'));
-      expect(paths, contains('generated/get_user/get_user.dart'));
-      expect(paths, contains('generated/update_user/update_user_var.dart'));
-      expect(paths, contains('generated/update_user/update_user_model.dart'));
-      expect(paths, contains('generated/update_user/update_user_req.dart'));
-      expect(paths, contains('generated/update_user/update_user.dart'));
-      expect(paths, contains('generated/user_operations.gql.dart'));
-    });
-
-    test('returns empty set for non-graphql files', () async {
-      const content = 'type User { id: ID! }';
-
-      final paths = GeneratorOrchestrator.computeOutputPaths(
-        content: content,
-        inputPath: 'lib/user.dart',
-      );
-
-      expect(paths, isEmpty);
-    });
-
-    test(
-        'preParsed is used instead of re-parsing content — proven by '
-        'passing content that would fail to parse on its own', () async {
-      // Deliberately mismatched: if computeOutputPaths ever parsed [content]
-      // itself instead of trusting preParsed, this would throw.
-      const unparseableContent = 'this is not valid GraphQL {{{';
-      final realParsed = ParsedGraphQLDocument.parse('''
-        query GetUser {
-          user { id }
-        }
-      ''');
-
-      final paths = GeneratorOrchestrator.computeOutputPaths(
-        content: unparseableContent,
-        inputPath: 'lib/features/user/user_operations.graphql',
-        schemaPath: 'lib/schema.graphql',
-        preParsed: realParsed,
-      );
-
-      expect(paths, contains('generated/get_user/get_user_req.dart'),
-          reason: 'output paths must come from preParsed\'s real operation '
-              '(GetUser), proving content was never parsed at all');
-    });
-
-    test(
-        'growing an already-populated category during a live watch session '
-        'never produces an output outside what was declared when the '
-        'builder started — this is the actual bug this generator once had: '
-        'a schema gaining a type while `build_runner watch` kept running '
-        'used to write an undeclared per-type file, which build_runner '
-        'rejects, aborting that build before models.dart/inputs.dart got '
-        'rewritten and leaving them on disk with a stale export list',
-        () async {
-      const schemaV1 = '''
-        enum Status {
-          DRAFT
-          PUBLISHED
-        }
-
-        input SearchInput {
-          query: String!
-        }
-
-        type Post {
-          id: ID!
-          title: String!
-        }
-      ''';
-      // What MkGraphQLBuilder's factory computes once, at watch-session
-      // start, from the schema's content at that moment — this is what
-      // build_runner's Builder.buildExtensions declares as the schema
-      // file's allowed outputs for the rest of that watch session.
-      final declaredAtWatchStart = GeneratorOrchestrator.computeOutputPaths(
-        content: schemaV1,
-        inputPath: 'lib/schema.graphql',
-        schemaPath: 'lib/schema.graphql',
-      ).toSet();
-
-      // The developer edits schema.graphql while watch is still running —
-      // adding a second object type to the already-populated `models`
-      // category — and saves.
-      const schemaV2 = '''
-        enum Status {
-          DRAFT
-          PUBLISHED
-        }
-
-        input SearchInput {
-          query: String!
-        }
-
-        type Post {
-          id: ID!
-          title: String!
-        }
-
-        type Author {
-          id: ID!
-          name: String!
-        }
-      ''';
-      final bundle = await GeneratorOrchestrator.generateForGraphQLFile(
-        content: schemaV2,
-        inputPath: 'lib/schema.graphql',
-        schemaPath: 'lib/schema.graphql',
-      );
-
-      // Every real output must already have been declared at watch start —
-      // nothing new for build_runner to reject.
-      expect(declaredAtWatchStart.containsAll(bundle.files.keys), isTrue,
-          reason: 'undeclared outputs: '
-              '${bundle.files.keys.toSet().difference(declaredAtWatchStart)}');
-
-      // And the merged barrel genuinely contains both types — the bug's
-      // actual symptom was a barrel missing the new type's export.
-      expect(bundle.files['generated/models/models.dart'],
-          contains('class PostModel'));
-      expect(bundle.files['generated/models/models.dart'],
-          contains('class AuthorModel'));
-      expect(
-          bundle.files['generated/enums/enums.dart'], contains('enum Status'));
-      expect(bundle.files['generated/inputs/inputs.dart'],
-          contains('class SearchInput'));
-    });
-
-    test(
-        'a category\'s first-ever type appearing during a live watch '
-        'session is a known, accepted limitation this fix does not close — '
-        'unlike growing an already-populated category, this still needs a '
-        'watch restart, and this test exists so that remains true and '
-        'documented rather than silently assumed', () async {
-      const schemaV1 = '''
-        type Post {
-          id: ID!
-          title: String!
-        }
-      ''';
-      final declaredAtWatchStart = GeneratorOrchestrator.computeOutputPaths(
-        content: schemaV1,
-        inputPath: 'lib/schema.graphql',
-        schemaPath: 'lib/schema.graphql',
-      ).toSet();
-
-      // The schema's first-ever enum appears — a brand new category, not
-      // an addition to one that already existed at watch start.
-      const schemaV2 = '''
-        type Post {
-          id: ID!
-          title: String!
-        }
-
-        enum Status {
-          DRAFT
-          PUBLISHED
-        }
-      ''';
-      final bundle = await GeneratorOrchestrator.generateForGraphQLFile(
-        content: schemaV2,
-        inputPath: 'lib/schema.graphql',
-        schemaPath: 'lib/schema.graphql',
-      );
-
-      expect(bundle.files.keys.toSet().difference(declaredAtWatchStart),
-          equals({'generated/enums/enums.dart'}),
-          reason: 'this is the documented 0→1 limitation — enums/enums.dart '
-              'appearing for the first time is expected to be the ONLY '
-              'undeclared output here; if this assertion starts failing, '
-              'either the limitation has been closed (update docs/CHANGELOG) '
-              'or something else became undeclared unexpectedly (a real bug)');
-      expect(bundle.files.keys, contains('generated/enums/enums.dart'));
     });
   });
 
@@ -1342,8 +1095,7 @@ void main() {
         schemaPath: 'lib/graphql/schema.graphql',
       );
 
-      final opModel = bundle.files[
-          'generated/get_countries_basic/get_countries_basic_model.dart']!;
+      final opModel = bundle.files['generated/operations.gql.dart']!;
       // Should generate its own path-named class, not reuse/derive from
       // the shared CountryModel.
       expect(opModel, contains('class GetCountriesBasicCountriesModel'));
@@ -1380,8 +1132,7 @@ void main() {
         schemaPath: 'lib/graphql/schema.graphql',
       );
 
-      final opModel = bundle
-          .files['generated/get_country_full/get_country_full_model.dart']!;
+      final opModel = bundle.files['generated/operations.gql.dart']!;
       expect(opModel, contains('class GetCountryFullCountryModel'));
       expect(opModel, contains('required String code'));
       expect(opModel, contains('required String name'));
@@ -1419,16 +1170,14 @@ void main() {
         schemaPath: 'lib/graphql/schema.graphql',
       );
 
-      final fragFile = bundle.files['generated/fragments/fragments.dart']!;
+      final fragFile = bundle.files['generated/operations.gql.dart']!;
       expect(fragFile, contains('class CountryBaseFragment'));
 
-      final op1Model =
-          bundle.files['generated/get_country1/get_country1_model.dart']!;
+      final op1Model = bundle.files['generated/operations.gql.dart']!;
       expect(op1Model, contains('CountryBaseFragment? country'));
       expect(op1Model, isNot(contains('class GetCountry1CountryModel')));
 
-      final op2Model =
-          bundle.files['generated/get_country2/get_country2_model.dart']!;
+      final op2Model = bundle.files['generated/operations.gql.dart']!;
       expect(op2Model, contains('CountryBaseFragment? country'));
       expect(op2Model, isNot(contains('class GetCountry2CountryModel')));
     });
@@ -1457,8 +1206,7 @@ void main() {
         schemaPath: 'lib/graphql/schema.graphql',
       );
 
-      final opModel = bundle.files[
-          'generated/get_country_details/get_country_details_model.dart']!;
+      final opModel = bundle.files['generated/operations.gql.dart']!;
       // Mixed selections flatten the fragment's fields into the
       // operation-scoped class rather than reusing the shared fragment
       // class outright.
@@ -1523,8 +1271,7 @@ void main() {
           "@JsonKey(name: '__typename', includeIfNull: false) String? typename";
 
       // The operation's own response wrapper model.
-      final opModel =
-          bundle.files['generated/get_item_by_id/get_item_by_id_model.dart']!;
+      final opModel = bundle.files['generated/operations.gql.dart']!;
       expect(opModel, contains(typenameField));
 
       // The operation's Vars class — sent to the server, never a response.
@@ -1532,7 +1279,9 @@ void main() {
       // "Dart reserved keywords" test below, which generates for the
       // schema file directly, covers that it stays typename-free too.)
       final varsClass =
-          bundle.files['generated/get_item_by_id/get_item_by_id_var.dart']!;
+          RegExp(r'class GetItemByIdVars\b.*?(?=@freezed)', dotAll: true)
+              .firstMatch(opModel)!
+              .group(0)!;
       expect(varsClass, isNot(contains('typename')));
     });
 
@@ -1850,8 +1599,7 @@ void main() {
         schemaPath: 'lib/graphql/schema.graphql',
       );
 
-      final model = bundle.files[
-          'generated/get_item_with_condition/get_item_with_condition_model.dart']!;
+      final model = bundle.files['generated/operations.gql.dart']!;
       // Normally id is required String id
       expect(model, contains('required String id'));
       // class has @include so even though schema says String!, Dart must be nullable String?
@@ -1880,8 +1628,7 @@ void main() {
         schemaPath: 'lib/graphql/schema.graphql',
       );
 
-      final vars = bundle.files[
-          'generated/get_item_with_defaults/get_item_with_defaults_var.dart']!;
+      final vars = bundle.files['generated/operations.gql.dart']!;
       expect(vars, contains('@Default(30) int limit'));
       expect(vars, contains('@Default("asc") String order'));
 
@@ -1908,8 +1655,7 @@ void main() {
         schemaPath: 'lib/graphql/schema.graphql',
       );
 
-      final req =
-          bundle.files['generated/get_simple_item/get_simple_item_req.dart']!;
+      final req = bundle.files['generated/operations.gql.dart']!;
       expect(req, contains('ErrorPolicy? errorPolicy,'));
       expect(req, contains('errorPolicy: errorPolicy ?? this.errorPolicy,'));
 
@@ -1936,8 +1682,7 @@ void main() {
         schemaPath: 'lib/graphql/schema.graphql',
       );
 
-      final req =
-          bundle.files['generated/get_simple_item/get_simple_item_req.dart']!;
+      final req = bundle.files['generated/operations.gql.dart']!;
       expect(req, contains('Duration? staleTime,'));
       expect(req, contains('Duration? cacheTime,'));
       expect(req, contains('RetryOptions? retry,'));
@@ -1969,8 +1714,7 @@ void main() {
         customScalars: {'CustomScalar': 'MyCustomDartType'},
       );
 
-      final model =
-          bundle.files['generated/get_custom_item/get_custom_item_model.dart']!;
+      final model = bundle.files['generated/operations.gql.dart']!;
       expect(model, contains('MyCustomDartType? custom'));
     });
 
@@ -2082,7 +1826,7 @@ void main() {
         schemaPath: 'schema.graphql',
       );
 
-      final req = bundle.files['generated/register/register_req.dart']!;
+      final req = bundle.files['generated/register.gql.dart']!;
       expect(req, contains('register(input: \$input) {'));
       expect(req, contains('message'));
     });
@@ -2130,7 +1874,7 @@ void main() {
         query Merge { user { friend { id } tags } ...More }
         fragment More on Query { user { friend { name } } }
       ''');
-      final model = files['generated/merge/merge_model.dart']!;
+      final model = files['generated/ops.gql.dart']!;
 
       expect(fieldsOf(model, 'MergeUserModel').keys,
           unorderedEquals(['friend', 'tags']));
@@ -2149,7 +1893,7 @@ void main() {
           user { friend { nick } id }
         }
       ''');
-      final model = files['generated/deep/deep_model.dart']!;
+      final model = files['generated/ops.gql.dart']!;
 
       expect(fieldsOf(model, 'DeepUserModel').keys,
           unorderedEquals(['friend', 'id']));
@@ -2161,7 +1905,7 @@ void main() {
       final files = await generate(r'''
         query Alias { a: user { id } b: user { name } }
       ''');
-      final model = files['generated/alias/alias_model.dart']!;
+      final model = files['generated/ops.gql.dart']!;
 
       expect(fieldsOf(model, 'AliasAModel').keys, ['id']);
       expect(fieldsOf(model, 'AliasBModel').keys, ['name']);
@@ -2174,7 +1918,7 @@ void main() {
         r'query Q($x: Boolean!) { user { id } user @include(if: $x) { id } }',
         r'query Q($x: Boolean!) { user @include(if: $x) { id } user { id } }',
       ]) {
-        final model = (await generate(ops))['generated/q/q_model.dart']!;
+        final model = (await generate(ops))['generated/ops.gql.dart']!;
         expect(fieldsOf(model, 'QModel'), {'user': 'required QUserModel'},
             reason: ops);
         expect(fieldsOf(model, 'QUserModel'), {'id': 'required String'},
@@ -2189,7 +1933,7 @@ void main() {
         r'query Q($x: Boolean!) { user { id } user @include(if: $x) { name friend { id } } }',
         r'query Q($x: Boolean!) { user @include(if: $x) { name friend { id } } user { id } }',
       ]) {
-        final model = (await generate(ops))['generated/q/q_model.dart']!;
+        final model = (await generate(ops))['generated/ops.gql.dart']!;
         expect(fieldsOf(model, 'QModel'), {'user': 'required QUserModel'},
             reason: ops);
         expect(
@@ -2211,7 +1955,7 @@ void main() {
       final model = (await generate(r'''
         query Q($x: Boolean!) { user { id } user @include(if: $x) { ...Names } }
         fragment Names on User { name }
-      '''))['generated/q/q_model.dart']!;
+      '''))['generated/ops.gql.dart']!;
 
       expect(fieldsOf(model, 'QUserModel'),
           {'id': 'required String', 'name': 'String?'});
@@ -2224,7 +1968,7 @@ void main() {
           user @include(if: $x) { id }
           user @include(if: $y) { name }
         }
-      '''))['generated/q/q_model.dart']!;
+      '''))['generated/ops.gql.dart']!;
 
       expect(fieldsOf(model, 'QModel'), {'user': 'QUserModel?'});
       expect(
@@ -2238,7 +1982,7 @@ void main() {
           user @include(if: $x) { id }
           user @include(if: $x) { name }
         }
-      '''))['generated/q/q_model.dart']!;
+      '''))['generated/ops.gql.dart']!;
 
       expect(fieldsOf(model, 'QModel'), {'user': 'QUserModel?'});
       expect(fieldsOf(model, 'QUserModel'),
@@ -2249,7 +1993,7 @@ void main() {
       final files = await generate(
           r'query Q($x: Boolean!) { user { id } ... on Query @include(if: $x) { user { name } } }');
       final document = RegExp('r"""(.*?)"""', dotAll: true)
-          .firstMatch(files['generated/q/q_req.dart']!)!
+          .firstMatch(files['generated/ops.gql.dart']!)!
           .group(1)!
           .replaceAll(RegExp(r'\s+'), ' ');
 
@@ -2268,7 +2012,7 @@ void main() {
         r'query Q($x: Boolean!) { ... on Query @include(if: $x) { user { name } } user { id } }',
         'query Q(\$x: Boolean!) { ...Names @include(if: \$x) user { id } } $fragment',
       ]) {
-        final model = (await generate(ops))['generated/q/q_model.dart']!;
+        final model = (await generate(ops))['generated/ops.gql.dart']!;
         expect(fieldsOf(model, 'QModel'), {'user': 'required QUserModel'},
             reason: ops);
         expect(fieldsOf(model, 'QUserModel'),
@@ -2284,7 +2028,7 @@ void main() {
         r'query Q($x: Boolean!, $y: Boolean!) { user @include(if: $x) { id } ... on Query @include(if: $y) { user { name } } }',
         r'query Q($x: Boolean!, $y: Boolean!) { ... on Query @include(if: $y) { user { name } } user @include(if: $x) { id } }',
       ]) {
-        final model = (await generate(ops))['generated/q/q_model.dart']!;
+        final model = (await generate(ops))['generated/ops.gql.dart']!;
         expect(fieldsOf(model, 'QModel'), {'user': 'QUserModel?'}, reason: ops);
         expect(
             fieldsOf(model, 'QUserModel'), {'id': 'String?', 'name': 'String?'},
@@ -2301,7 +2045,7 @@ void main() {
             ... on Post { author { id } }
           }
         }
-      '''))['generated/find/find_model.dart']!;
+      '''))['generated/ops.gql.dart']!;
 
       expect(fieldsOf(model, 'FindSearchPostAuthorModel'),
           {'id': 'required String', 'name': 'String?'});
@@ -2315,7 +2059,7 @@ void main() {
         fragment Again on Query { user { ...Basic } }
       ''');
 
-      expect(fieldsOf(files['generated/same/same_model.dart']!, 'SameModel'),
+      expect(fieldsOf(files['generated/ops.gql.dart']!, 'SameModel'),
           {'user': 'required BasicFragment'});
     });
 
@@ -2329,7 +2073,7 @@ void main() {
             ... on User { id }
           }
         }
-      '''))['generated/find/find_model.dart']!;
+      '''))['generated/ops.gql.dart']!;
 
       expect(fieldsOf(model, 'FindSearchPostAuthorModel').keys,
           unorderedEquals(['id', 'name']));
@@ -2358,6 +2102,266 @@ void main() {
           barrel,
           contains(
               RegExp(r'Future<String> pay\(\{\s*required String amount,')));
+    });
+  });
+
+  /// Every generated file of one input joined, so assertions don't depend on
+  /// which file a class lands in.
+  Future<String> generateAll(
+    String content, {
+    required String schema,
+    String inputPath = 'lib/ops.graphql',
+  }) async =>
+      (await GeneratorOrchestrator.generateForGraphQLFile(
+        content: content,
+        inputPath: inputPath,
+        schemaPath: 'lib/schema.graphql',
+        schemaContent: inputPath == 'lib/schema.graphql' ? null : schema,
+        useCache: false,
+      ))
+          .files
+          .values
+          .join('\n');
+
+  group('Schema operations of a subscription-only schema', () {
+    test('are generated', () async {
+      const schema = 'type Subscription { tick: Int! }';
+      final code = await generateAll(schema,
+          schema: schema, inputPath: 'lib/schema.graphql');
+
+      expect(code, contains('class TickReq'));
+      expect(code, contains(RegExp(r'Stream<[\w<>?]+> tick\(')));
+    });
+  });
+
+  group('Inline fragments without a type condition', () {
+    const schema = '''
+      type Friend { id: ID! name: String! }
+      type User { id: ID! friend: Friend! }
+      type Query { user: User! }
+    ''';
+
+    test('are sent with the enclosing type as their condition', () async {
+      final code = await generateAll(
+        r'''
+        query Q($x: Boolean!) {
+          ... @include(if: $x) { user { friend { ... { id } } } }
+        }
+        ''',
+        schema: schema,
+      );
+
+      expect(code, contains(r'... on Query @include(if: $x)'));
+      expect(code, contains('... on Friend {'));
+    });
+
+    test('work inside a named fragment', () async {
+      final code = await generateAll(
+        r'''
+        query Q($x: Boolean!) { user { ...Bits } }
+        fragment Bits on User { ... @skip(if: $x) { id } }
+        ''',
+        schema: schema,
+      );
+
+      expect(code, contains(r'... on User @skip(if: $x)'));
+    });
+
+    test('without a schema, a directive-free one is merged into its parent',
+        () async {
+      final bundle = await GeneratorOrchestrator.generateForGraphQLFile(
+        content: 'query Q { user { ... { id } } }',
+        inputPath: 'lib/ops.graphql',
+        useCache: false,
+      );
+      final code = bundle.files.values.join('\n');
+
+      expect(code, isNot(contains('...')));
+      expect(code, contains('QUserModel'));
+    });
+
+    test('without a schema, a conditional one fails with a clear message',
+        () async {
+      expect(
+        GeneratorOrchestrator.generateForGraphQLFile(
+          content: r'query Q($x: Boolean!) { ... @include(if: $x) { a } }',
+          inputPath: 'lib/ops.graphql',
+          useCache: false,
+        ),
+        throwsA(isA<FormatException>().having((e) => e.message, 'message',
+            allOf(contains('type condition'), contains('schema')))),
+      );
+    });
+  });
+
+  /// Whether [code] declares a generated constructor parameter exactly as
+  /// [declaration] (`required String id`, `List<String?>? tags`).
+  Matcher declares(String declaration) =>
+      contains(RegExp('(\\{|,|\\))\\s*${RegExp.escape(declaration)},'));
+
+  group('List element nullability', () {
+    const schema = '''
+      enum Role { ADMIN }
+      type Friend { id: ID! }
+      type User { tags: [String]! grid: [[Int]!] friends: [Friend] roles: [Role!]! }
+      input Filter { ids: [ID] nested: [[String!]] }
+      type Query { user(filter: Filter, ids: [ID]): User! }
+    ''';
+
+    test('is carried into response models', () async {
+      final code = await generateAll(
+        'query Q { user { tags grid friends { id } roles } }',
+        schema: schema,
+      );
+
+      expect(code, declares('required List<String?> tags'));
+      expect(code, declares('List<List<int?>>? grid'));
+      expect(code, declares('List<QUserFriendsModel?>? friends'));
+      expect(code, declares('required List<Role> roles'));
+    });
+
+    test('is carried into variables and the client method', () async {
+      final code = await generateAll(
+        r'query Q($ids: [ID], $f: Filter) { user(ids: $ids, filter: $f) { tags } }',
+        schema: schema,
+      );
+
+      expect(code, declares('List<String?>? ids'));
+    });
+
+    test('is carried into schema models and inputs', () async {
+      final code = await generateAll(schema,
+          schema: schema, inputPath: 'lib/schema.graphql');
+
+      expect(code, declares('required List<String?> tags'));
+      expect(code, declares('List<FriendModel?>? friends'));
+      expect(code, declares('List<String?>? ids'));
+      expect(code, declares('List<List<String>?>? nested'));
+    });
+
+    test('still imports an enum used only inside a nullable nested list',
+        () async {
+      final code = await generateAll(
+        '''
+        enum Role { ADMIN }
+        type User { roles: [[Role]] }
+        type Query { user: User }
+        ''',
+        schema: '',
+        inputPath: 'lib/schema.graphql',
+      );
+
+      expect(code, declares('List<List<Role?>?>? roles'));
+      expect(code, contains("enums.dart';"));
+    });
+  });
+
+  group('@include / @skip on a surrounding fragment', () {
+    const schema = '''
+      type User { id: ID! name: String! }
+      type Query { user: User! count: Int! }
+    ''';
+
+    test('makes a field selected once nullable', () async {
+      final code = await generateAll(
+        r'''
+        query Q($x: Boolean!) {
+          ... on Query @include(if: $x) { user { id } }
+          ...Counted @skip(if: $x)
+        }
+        fragment Counted on Query { count }
+        ''',
+        schema: schema,
+      );
+
+      expect(code, declares('QUserModel? user'));
+      expect(code, declares('int? count'));
+      // Present whenever `user` is.
+      expect(code, declares('required String id'));
+    });
+
+    test('applies to the fields of a conditional sole spread', () async {
+      final code = await generateAll(
+        r'''
+        query Q($x: Boolean!) { user { ...Named @include(if: $x) } }
+        fragment Named on User { name }
+        ''',
+        schema: schema,
+      );
+
+      // Not the shared fragment class, whose `name` is required.
+      expect(code, declares('required QUserModel user'));
+      expect(code, declares('String? name'));
+    });
+  });
+
+  group('Schema operation results', () {
+    const schema = '''
+      enum Status { NOT_STARTED IN_PROGRESS }
+      type User { id: ID! }
+      type Query {
+        currentStatus: Status!
+        user: User
+        users: [User!]!
+        Page: Int
+      }
+      type Subscription { ticks: Int! }
+    ''';
+
+    Future<String> barrel([String sdl = schema]) =>
+        generateAll(sdl, schema: sdl, inputPath: 'lib/schema.graphql');
+
+    test('are parsed into a wrapper model holding the root field', () async {
+      final code = await barrel();
+
+      expect(code, contains('extends GraphQLRequest<UserData, UserVars>'));
+      expect(
+          code,
+          contains(
+              RegExp(r'parseData\([^)]*\) =>\s+UserData\.fromJson\(json\)')));
+      expect(code, declares('UserModel? user'));
+      expect(code, declares('required Status currentStatus'));
+      expect(code, declares('required List<UserModel> users'));
+      expect(code, contains("@JsonKey(name: 'Page')"));
+      // No hand-written per-type parsing that json_serializable does better.
+      expect(code, isNot(contains('firstWhere')));
+      expect(code, isNot(contains('?? json')));
+    });
+
+    test('client methods still return the root field, with its nullability',
+        () async {
+      final code = await barrel();
+
+      expect(code, contains('Future<UserModel?> user('));
+      expect(code, contains('Stream<UserModel?> userStream('));
+      expect(code, contains('Future<UserModel?> refetchUser('));
+      expect(code, contains('Future<Status> currentStatus('));
+      expect(code, contains('Future<List<UserModel>> users('));
+      expect(code, contains('Future<int?> page('));
+      expect(code, contains('Stream<int> ticks('));
+      expect(code, contains(RegExp(r'\.then\(\(data\) => data\.user\)')));
+      expect(code, contains(RegExp(r'\.map\(\(data\) => data\.ticks\)')));
+    });
+
+    test('stream methods forward cancelToken', () async {
+      final code =
+          await barrel('type User { id: ID! } type Query { user: User }');
+      final method = RegExp(r'userStream\(\{.*?\n  \}\n', dotAll: true)
+          .firstMatch(code)!
+          .group(0)!;
+
+      expect(method, contains('cancelToken: cancelToken'));
+    });
+
+    test('the wrapper name avoids enum and input names', () async {
+      final code = await barrel('''
+        input UserData { id: ID }
+        type User { id: ID! }
+        type Query { user(data: UserData): User }
+      ''');
+
+      expect(RegExp(r'class UserData\b').allMatches(code), hasLength(1));
+      expect(code, contains('extends GraphQLRequest<UserQueryData, UserVars>'));
     });
   });
 }

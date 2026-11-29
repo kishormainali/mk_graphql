@@ -120,20 +120,16 @@ Generated files are placed neatly alongside your schema and operations (see [Gen
 lib/graphql/
 ├── schema.graphql
 └── generated/
-    ├── enums/                # Generated enum types with @JsonValue
-    ├── inputs/               # Generated input models with @freezed
-    ├── models/               # Shared {Type}Model classes from the schema
-    ├── schema.gql.dart       # Barrel file + schema-driven client extensions
-lib/features/
-├── user/
-│   ├── get_user.graphql
-│   └── generated/
-│       ├── get_user/
-│       │   ├── get_user_var.dart
-│       │   ├── get_user_model.dart
-│       │   ├── get_user_req.dart
-│       │   └── get_user.dart
-│       └── get_user.gql.dart
+    ├── enums/                    # Generated enum types with @JsonValue
+    ├── inputs/                   # Generated input models with @freezed
+    ├── models/                   # Shared {Type}Model classes from the schema
+    └── schema.gql.dart           # Schema-driven requests and client extension
+lib/features/user/
+├── get_user.graphql
+└── generated/
+    ├── get_user.gql.dart         # Everything generated from get_user.graphql
+    ├── get_user.gql.freezed.dart
+    └── get_user.gql.g.dart
 ```
 
 ---
@@ -175,7 +171,7 @@ Any field or variable matching a Dart reserved keyword (`default`, `class`, `is`
 ```
 
 ### Conditional Directives (`@include` & `@skip`)
-Fields using `@include` or `@skip` are generated as nullable in response models, preventing deserialization errors when fields are conditionally skipped by the server.
+Fields using `@include` or `@skip`, directly or through a surrounding fragment, are generated as nullable in response models, preventing deserialization errors when fields are conditionally skipped by the server.
 
 ### Variable Defaults (`@Default(...)`)
 Operation variable definitions with defaults (e.g. `$limit: Int = 20`) automatically emit `@Default(20)` on Freezed `Vars` classes and default parameter values on client extension methods.

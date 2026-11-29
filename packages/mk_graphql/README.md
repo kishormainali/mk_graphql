@@ -196,7 +196,7 @@ final paginator = client.paginatePage(
   initialRequest: GetAnimePageReq(
     variables: const GetAnimePageVars(page: 1, perPage: 20),
   ),
-  getItems: (data) => data.page?.media ?? [],
+  getItems: (data) => data.page?.media?.nonNulls.toList() ?? [],
   updatePage: (vars, nextPage) => vars.copyWith(page: nextPage),
   pageSize: 20,
   getPage: (data) => data.page?.pageInfo?.currentPage,

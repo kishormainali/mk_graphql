@@ -10,117 +10,102 @@ import 'src/validation/operation_validator.dart';
 
 Builder mkGraphQLBuilder(BuilderOptions options) => MkGraphQLBuilder(options);
 
-/// A parse the factory already did for one file, kept around so [build]
-/// can reuse it instead of parsing the same content again — see
-/// [MkGraphQLBuilder._parsedCache]'s doc comment.
-class _CachedParse {
-  _CachedParse(this.content, this.parsed);
-  final String content;
-  final ParsedGraphQLDocument parsed;
-}
-
+/// Generates one library per `.graphql`/`.gql` file —
+/// `generated/{file}.gql.dart` beside it — plus the schema file's shared
+/// enums, inputs and models.
 class MkGraphQLBuilder implements Builder {
   final MkGraphQLConfig config;
 
+  /// Fixed by the configuration alone, never by what the files contain:
+  /// `build_runner` reads this once, so anything derived from file contents
+  /// would be wrong as soon as `watch` saw an edit or a new file.
   @override
   final Map<String, List<String>> buildExtensions;
-
-  /// One entry per `.graphql`/`.gql` file under `lib/`, populated once by
-  /// the factory below while it computes [buildExtensions] (build_runner
-  /// requires every output path declared before any [build] call runs, so
-  /// that scan — and the parse it needs — is unavoidable). [build] reuses
-  /// the cached parse instead of parsing the same content a second time,
-  /// which matters most for a fresh `build_runner build`: every file is a
-  /// [GeneratorCache] miss on that first run, so without this, every file
-  /// would otherwise be parsed twice per build, not once.
-  ///
-  /// Bounded by construction, not by eviction: exactly one entry per
-  /// `.graphql`/`.gql` file that existed when this [MkGraphQLBuilder] was
-  /// constructed, and a fresh instance (with a fresh map) is created for
-  /// every build_runner invocation — nothing ever adds to it afterwards, so
-  /// there is no unbounded, long-lived growth to guard against. If a file's
-  /// content changes between the factory's scan and [build] running against
-  /// it (routine in `watch` mode — the whole reason `buildExtensions` isn't
-  /// just declared once and left alone), the content-equality check below
-  /// misses and [build] falls back to parsing fresh, so this is never
-  /// stale, only sometimes not helpful.
-  final Map<String, _CachedParse> _parsedCache;
 
   bool _warnedSchemaOutsideSources = false;
 
   factory MkGraphQLBuilder([BuilderOptions? options]) {
-    // One recursive listing of `lib/`, reused for both this file discovery
-    // loop and (via `autoDetectedSchemaPath` below) MkGraphQLConfig's own
-    // schema-file auto-detection — previously two separate full-tree
-    // `listSync(recursive: true)` walks per builder construction.
-    final libDir = Directory('lib');
-    final gqlFiles = libDir.existsSync()
-        ? libDir
-            .listSync(recursive: true)
-            .whereType<File>()
-            .where(
-                (f) => f.path.endsWith('.graphql') || f.path.endsWith('.gql'))
-            .toList()
-        : const <File>[];
-
-    String? autoDetectedSchemaPath;
-    for (final file in gqlFiles) {
-      final name = p.basename(file.path);
-      if (name == 'schema.graphql' || name == 'schema.gql') {
-        autoDetectedSchemaPath = file.path;
-        break;
-      }
-    }
-
     final config = MkGraphQLConfig.fromOptions(
       options ?? BuilderOptions.empty,
-      autoDetectedSchemaPath: autoDetectedSchemaPath,
     );
-    final extensions = <String, List<String>>{};
-    final parsedCache = <String, _CachedParse>{};
-    final schemaPath = config.schemaPath;
-    final sharedDir = config.sharedDir;
-    for (final file in gqlFiles) {
-      try {
-        final content = file.readAsStringSync();
-        final parsed = ParsedGraphQLDocument.parse(content);
-        parsedCache[file.path] = _CachedParse(content, parsed);
-        final outputRels = GeneratorOrchestrator.computeOutputPaths(
-          content: content,
-          inputPath: file.path,
-          schemaPath: schemaPath,
-          sharedDir: sharedDir,
-          preParsed: parsed,
-        );
-        final outputs = outputRels
-            .map((k) => p.normalize(p.join(p.dirname(file.path), k)))
-            .toList();
-        extensions[file.path] = outputs;
-      } catch (e, st) {
-        log.warning(
-          'mk_graphql_generator: failed to compute build extensions for '
-          '${file.path} — this file will be skipped by codegen until its '
-          'error is fixed.',
-          e,
-          st,
-        );
-      }
-    }
-
-    if (extensions.isEmpty) {
-      extensions['.graphql'] = ['.gql.dart'];
-      extensions['.gql'] = ['.gql.dart'];
-    }
-
-    return MkGraphQLBuilder._(config, extensions, parsedCache);
+    return MkGraphQLBuilder._(config, _extensionsFor(config));
   }
 
-  MkGraphQLBuilder._(this.config, this.buildExtensions, this._parsedCache);
+  MkGraphQLBuilder._(this.config, this.buildExtensions);
+
+  static Map<String, List<String>> _extensionsFor(MkGraphQLConfig config) {
+    final extensions = <String, List<String>>{
+      for (final type in const ['graphql', 'gql'])
+        '{{dir}}/{{file}}.$type': ['{{dir}}/generated/{{file}}.gql.dart'],
+    };
+
+    // The schema file's extra outputs. build_runner rejects an output declared
+    // twice, so its library is listed here only when it isn't the one the
+    // patterns above already give.
+    List<String> shared(String dir) => [
+          for (final category in const ['enums', 'inputs', 'models'])
+            '$dir/$category/$category.dart',
+        ];
+    final schemaPath = config.schemaPath;
+    if (schemaPath != null) {
+      final schema = _posix(schemaPath);
+      final dir = p.posix.dirname(schema);
+      final sharedDir = _posix(
+        config.sharedDir ?? p.join(p.dirname(schemaPath), 'generated'),
+      );
+      final library = p.posix.normalize(p.posix.join(
+        sharedDir,
+        '${p.posix.basenameWithoutExtension(schema)}.gql.dart',
+      ));
+      final patternLibrary = dir == '.'
+          ? null
+          : p.posix.join(
+              dir,
+              'generated',
+              '${p.posix.basenameWithoutExtension(schema)}.gql.dart',
+            );
+      extensions['^$schema'] = [
+        ...shared(sharedDir),
+        if (library != patternLibrary) library,
+      ];
+    } else {
+      for (final type in const ['graphql', 'gql']) {
+        extensions['{{dir}}/schema.$type'] = shared('{{dir}}/generated');
+      }
+    }
+    return extensions;
+  }
+
+  static String _posix(String path) =>
+      p.posix.normalize(path.replaceAll('\\', '/'));
+
+  /// Why [inputPath] can't be built, or null if it can.
+  ///
+  /// A schema that is neither configured nor present when the builder starts
+  /// (one added during `watch`, say) only has outputs declared beside itself,
+  /// so writing them to a `shared_dir` elsewhere would fail the build.
+  String? skipReason(String inputPath) {
+    final name = p.posix.basenameWithoutExtension(inputPath);
+    if (config.schemaPath != null ||
+        config.sharedDir == null ||
+        name != 'schema') {
+      return null;
+    }
+    return 'mk_graphql_generator: skipping $inputPath. `shared_dir` is set, '
+        'but no schema was known when the builder started. Set `schema_path` '
+        'in build.yaml, or restart the build.';
+  }
 
   @override
   Future<void> build(BuildStep buildStep) async {
     final inputId = buildStep.inputId;
-    if (!inputId.path.endsWith('.graphql') && !inputId.path.endsWith('.gql')) {
+    final isSchema =
+        config.schemaPath != null && _posix(config.schemaPath!) == inputId.path;
+    // Only the package's own sources (the patterns match anywhere).
+    if (!inputId.path.startsWith('lib/') && !isSchema) return;
+    final skip = skipReason(inputId.path);
+    if (skip != null) {
+      log.severe(skip);
       return;
     }
     final content = await buildStep.readAsString(inputId);
@@ -158,15 +143,11 @@ class MkGraphQLBuilder implements Builder {
       }
     }
 
-    final cachedParse = _parsedCache[inputId.path];
-    final preParsed = cachedParse != null && cachedParse.content == content
-        ? cachedParse.parsed
-        : null;
+    final parsed = ParsedGraphQLDocument.parse(content);
 
     if (config.validate != ValidationMode.off && schemaContent != null) {
-      final operations = preParsed ?? ParsedGraphQLDocument.parse(content);
       final issues = validateOperations(
-        document: operations.ast,
+        document: parsed.ast,
         schema: SchemaMemo.parse(schemaContent).ast,
         customScalars: config.scalars.keys.toSet(),
       );
@@ -189,7 +170,7 @@ class MkGraphQLBuilder implements Builder {
       packageName: inputId.package,
       customScalars: config.scalars,
       useCache: config.cache,
-      preParsed: preParsed,
+      preParsed: parsed,
     );
 
     final baseDir = p.dirname(inputId.path);

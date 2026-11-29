@@ -140,6 +140,9 @@ targets:
           
           # Enable two-tier disk + memory generator caching for speed
           cache: true
+
+          # Keep freezed's map/when methods on generated classes (default: false)
+          freezed_patterns: false
           
           # Map custom GraphQL scalars to Dart types
           scalars:

@@ -35,7 +35,14 @@ Directory (relative to the project) where schema-wide artifacts are written: `en
 ## `cache`
 
 - **Default**: `true`.
-- The generator keeps a two-tier (in-memory + on-disk) cache keyed by input content, schema content, `shared_dir`, and `packageName`, so `build_runner watch` avoids re-generating files whose relevant inputs haven't changed.
+- The generator keeps a two-tier (in-memory + on-disk) cache keyed by input content, schema content and the options that affect output, so `build_runner watch` avoids re-generating files whose relevant inputs haven't changed.
 - Set to `false` to always regenerate from scratch — useful when debugging the generator itself, or if you suspect a stale cache (though correctness bugs here should be reported, not worked around).
 
 See [Architecture](architecture.md#caching) for how the cache key is computed.
+
+## `freezed_patterns`
+
+- **Default**: `false`. Generated freezed classes are annotated `@Freezed(map: FreezedMapOptions.none, when: FreezedWhenOptions.none)`, so freezed writes no `{Class}Patterns` extension (`map`, `maybeMap`, `mapOrNull`, `when`, `maybeWhen`, `whenOrNull`). `copyWith`, equality, `toString` and JSON support are unaffected, and so are your own freezed classes.
+- Set to `true` to get those methods back. Generated classes are then annotated plain `@freezed`, and follow any `freezed` options in your `build.yaml`. While this is `false`, the annotation overrides global `map`/`when` options for generated classes.
+- Accepts `freezed_patterns` or `freezedPatterns`; a value that isn't `true` or `false` is an error.
+- Why off: on a synthetic project with 150 object types and 60 queries and 60 mutations, leaving them out removed 37% of the generated lines and about a fifth of builder and analyzer time.

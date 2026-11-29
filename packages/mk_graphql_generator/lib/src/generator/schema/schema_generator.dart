@@ -88,6 +88,7 @@ class SchemaGenerator {
     Map<String, String> customScalars = const {},
     String? packageName,
     String generatedDir = '',
+    required bool freezedPatterns,
   }) {
     if (inputs.isEmpty) return const {};
 
@@ -118,7 +119,11 @@ class SchemaGenerator {
       }
 
       _generateFreezedClass(
-          className: name, fields: fields, buffer: classBuffer, isInput: true);
+          freezedPatterns: freezedPatterns,
+          className: name,
+          fields: fields,
+          buffer: classBuffer,
+          isInput: true);
       classBuffers.add(classBuffer);
     }
 
@@ -167,6 +172,7 @@ class SchemaGenerator {
     String generatedDir = '',
     List<UnionTypeDefinitionNode> unions = const [],
     List<InterfaceTypeDefinitionNode> interfaces = const [],
+    required bool freezedPatterns,
   }) {
     // Abstract type name -> concrete member type names. An interface's
     // members are the object types declaring `implements` it.
@@ -220,6 +226,7 @@ class SchemaGenerator {
       }
 
       _generateFreezedClass(
+          freezedPatterns: freezedPatterns,
           className: className,
           fields: fields,
           buffer: classBuffer,
@@ -519,8 +526,10 @@ class SchemaGenerator {
     required StringBuffer buffer,
     bool isInput = false,
     List<String> implementsTypes = const [],
+    required bool freezedPatterns,
   }) {
     buffer.writeln(codegen.emitSpec(codegen.freezedDataClass(
+      freezedPatterns: freezedPatterns,
       className: className,
       fields: fields,
       includeIfNull: !isInput,

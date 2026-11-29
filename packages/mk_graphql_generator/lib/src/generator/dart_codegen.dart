@@ -34,6 +34,15 @@ Parameter _namedParam(
     ..annotations.addAll(annotations));
 }
 
+/// The annotation of a generated freezed class. Unless [patterns] is set,
+/// freezed's `map`/`when` extension is turned off: it is a large share of the
+/// generated code, and `switch` covers it. With [patterns] the class is left
+/// to freezed's own defaults and the project's `build.yaml`.
+Expression _freezedAnnotation(bool patterns) => patterns
+    ? refer('freezed')
+    : const CodeExpression(Code('Freezed(map: FreezedMapOptions.none, '
+        'when: FreezedWhenOptions.none)'));
+
 /// `@freezed abstract class X with _$X { const factory X({...}) = _X;
 /// factory X.fromJson(json) => _$XFromJson(json); }` — the shape shared by
 /// every Vars/Model/Input class this generator emits, whatever field set
@@ -50,6 +59,7 @@ Class freezedDataClass({
   required Map<String, FieldTypeInfo> fields,
   bool includeIfNull = true,
   List<String> implementsTypes = const [],
+  required bool freezedPatterns,
 }) {
   final params = <Parameter>[];
   fields.forEach((rawName, typeInfo) {
@@ -107,7 +117,7 @@ Class freezedDataClass({
   return Class((b) => b
     ..abstract = true
     ..name = className
-    ..annotations.add(refer('freezed'))
+    ..annotations.add(_freezedAnnotation(freezedPatterns))
     ..mixins.add(refer('_\$$className'))
     ..implements.addAll(implementsTypes.map(refer))
     ..constructors.addAll([
@@ -172,6 +182,7 @@ Class freezedRequestClass({
   required String docStr,
   required String operationName,
   required String parseDataExpr,
+  required bool freezedPatterns,
 }) {
   Method getter(String name, String returns, String expr) => Method((m) => m
     ..annotations.add(refer('override'))
@@ -183,7 +194,7 @@ Class freezedRequestClass({
   return Class((b) => b
     ..abstract = true
     ..name = reqClassName
-    ..annotations.add(refer('freezed'))
+    ..annotations.add(_freezedAnnotation(freezedPatterns))
     ..extend = refer('GraphQLRequest<$modelClassName, $varsClassName>')
     ..mixins.add(refer('_\$$reqClassName'))
     ..constructors.addAll([

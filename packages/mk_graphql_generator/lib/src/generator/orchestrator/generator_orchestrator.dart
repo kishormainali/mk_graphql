@@ -65,6 +65,10 @@ typedef _OperationsResult = ({
   String fragmentsFilePath,
 });
 
+/// One selection of a field, with the `@include`/`@skip` directives on it and
+/// on every fragment between it and the selection set being collected.
+typedef _Occurrence = ({FieldNode field, List<DirectiveNode> conditions});
+
 class GeneratorOrchestrator {
   static Future<GeneratedBundle> generateForGraphQLFile({
     required String content,
@@ -1146,30 +1150,155 @@ class GeneratorOrchestrator {
 
   /// Flattens fragment spreads and inline fragments into their constituent
   /// fields so a query using `...SomeFragment` never silently loses fields.
-  /// A field selected directly at a given level overrides one contributed
-  /// by a spread at the same level. Interface/union type conditions are not
-  /// distinguished — this generator doesn't support polymorphic selections.
+  /// Every occurrence of a response key at this level — selected directly or
+  /// contributed by a fragment — is merged into one field (see
+  /// [_mergeFields]), in first-seen order. Type conditions are not
+  /// distinguished here; unions and interfaces are split by member before
+  /// this runs (see [_generateAbstractSelectionModel]).
   static List<FieldNode> _collectEffectiveFields(
     SelectionSetNode selectionSet,
     Map<String, FragmentDefinitionNode> fragmentsByName,
   ) {
-    final byName = <String, FieldNode>{};
+    final byKey = <String, List<_Occurrence>>{};
 
-    void visit(SelectionSetNode selSet) {
+    void visit(SelectionSetNode selSet, List<DirectiveNode> inherited) {
       for (final sel in selSet.selections) {
         if (sel is FieldNode) {
-          byName[sel.alias?.value ?? sel.name.value] = sel;
+          (byKey[sel.alias?.value ?? sel.name.value] ??= []).add((
+            field: sel,
+            conditions: [...inherited, ..._conditionsIn(sel.directives)],
+          ));
         } else if (sel is FragmentSpreadNode) {
           final fragment = fragmentsByName[sel.name.value];
-          if (fragment != null) visit(fragment.selectionSet);
+          if (fragment != null) {
+            visit(fragment.selectionSet,
+                [...inherited, ..._conditionsIn(sel.directives)]);
+          }
         } else if (sel is InlineFragmentNode) {
-          visit(sel.selectionSet);
+          visit(sel.selectionSet,
+              [...inherited, ..._conditionsIn(sel.directives)]);
         }
       }
     }
 
-    visit(selectionSet);
-    return byName.values.toList();
+    visit(selectionSet, const []);
+    return [
+      for (final occurrences in byKey.values)
+        _mergeFields(occurrences, fragmentsByName),
+    ];
+  }
+
+  /// One field standing for every [occurrences] of a response key, selecting
+  /// the union of their sub-selections. Deeper levels merge when the merged
+  /// selection is itself collected.
+  ///
+  /// `@include`/`@skip`, whether on the field or on a fragment around it: the
+  /// merged field is conditional only if every occurrence is. When
+  /// occurrences are conditioned differently, the field can arrive without a
+  /// conditional occurrence's sub-fields, so that occurrence's conditions are
+  /// pushed onto them (making them nullable unless another occurrence selects
+  /// them unconditionally).
+  ///
+  /// A key selected only once is returned unchanged, so a condition that sits
+  /// only on a surrounding fragment does not yet affect its nullability.
+  static FieldNode _mergeFields(
+    List<_Occurrence> occurrences,
+    Map<String, FragmentDefinitionNode> fragmentsByName,
+  ) {
+    final first = occurrences.first.field;
+    if (occurrences.length == 1) return first;
+
+    final differentlyConditioned = occurrences
+            .map((o) => (o.conditions.map(printNode).toSet().toList()..sort())
+                .join(' '))
+            .toSet()
+            .length >
+        1;
+    // Identical selections need no combining, and keeping one as written
+    // lets a sole `{ ...Fragment }` keep its shared fragment class.
+    final sameSelection = occurrences
+            .map((o) => o.field.selectionSet == null
+                ? ''
+                : printNode(o.field.selectionSet!))
+            .toSet()
+            .length ==
+        1;
+
+    var selectionSet = first.selectionSet;
+    if (!sameSelection) {
+      selectionSet = SelectionSetNode(selections: [
+        for (final (:field, :conditions) in occurrences)
+          if (field.selectionSet case final selected?)
+            ...(differentlyConditioned && conditions.isNotEmpty
+                    ? _withConditions(selected, conditions, fragmentsByName)
+                    : selected)
+                .selections,
+      ]);
+    }
+
+    final alwaysPresent = occurrences.any((o) => o.conditions.isEmpty);
+    return FieldNode(
+      name: first.name,
+      alias: first.alias,
+      arguments: first.arguments,
+      directives: [
+        for (final d in first.directives)
+          if (!_isCondition(d)) d,
+        if (!alwaysPresent) ...occurrences.first.conditions,
+      ],
+      selectionSet: selectionSet,
+    );
+  }
+
+  static bool _isCondition(DirectiveNode directive) =>
+      directive.name.value == 'include' || directive.name.value == 'skip';
+
+  /// The `@include`/`@skip` directives among [directives].
+  static List<DirectiveNode> _conditionsIn(List<DirectiveNode> directives) =>
+      directives.where(_isCondition).toList();
+
+  /// [selectionSet] with [conditions] added to every field at this level,
+  /// including those reached through fragments (spreads become inline
+  /// fragments, keeping their type condition).
+  static SelectionSetNode _withConditions(
+    SelectionSetNode selectionSet,
+    List<DirectiveNode> conditions,
+    Map<String, FragmentDefinitionNode> fragmentsByName, [
+    Set<String> expanding = const {},
+  ]) {
+    SelectionSetNode apply(SelectionSetNode set, Set<String> seen) =>
+        _withConditions(set, conditions, fragmentsByName, seen);
+
+    return SelectionSetNode(selections: [
+      for (final sel in selectionSet.selections)
+        if (sel is FieldNode)
+          FieldNode(
+            name: sel.name,
+            alias: sel.alias,
+            arguments: sel.arguments,
+            directives: [...sel.directives, ...conditions],
+            selectionSet: sel.selectionSet,
+          )
+        else if (sel is InlineFragmentNode)
+          InlineFragmentNode(
+            typeCondition: sel.typeCondition,
+            directives: sel.directives,
+            selectionSet: apply(sel.selectionSet, expanding),
+          )
+        else if (sel is FragmentSpreadNode &&
+            fragmentsByName.containsKey(sel.name.value) &&
+            !expanding.contains(sel.name.value))
+          InlineFragmentNode(
+            typeCondition: fragmentsByName[sel.name.value]!.typeCondition,
+            directives: sel.directives,
+            selectionSet: apply(
+              fragmentsByName[sel.name.value]!.selectionSet,
+              {...expanding, sel.name.value},
+            ),
+          )
+        else
+          sel,
+    ]);
   }
 
   /// Transitively collects the names of every named fragment spread inside
@@ -1437,22 +1566,37 @@ class GeneratorOrchestrator {
     final common = <SelectionNode>[];
     final byMember = <String, List<SelectionNode>>{};
 
-    void visit(SelectionSetNode selSet, String? onType) {
+    void visit(SelectionSetNode selSet, String? onType,
+        List<DirectiveNode> inherited) {
       for (final sel in selSet.selections) {
         if (sel is InlineFragmentNode) {
-          visit(sel.selectionSet, sel.typeCondition?.on.name.value ?? onType);
+          visit(sel.selectionSet, sel.typeCondition?.on.name.value ?? onType,
+              [...inherited, ..._conditionsIn(sel.directives)]);
         } else if (sel is FragmentSpreadNode) {
           final f = fragmentsByName[sel.name.value];
-          if (f != null) visit(f.selectionSet, f.typeCondition.on.name.value);
-        } else if (onType == null || onType == abstractName) {
-          common.add(sel);
-        } else if (memberNames.contains(onType)) {
-          byMember.putIfAbsent(onType, () => []).add(sel);
+          if (f != null) {
+            visit(f.selectionSet, f.typeCondition.on.name.value,
+                [...inherited, ..._conditionsIn(sel.directives)]);
+          }
+        } else {
+          // Unwrapped from its fragments, so re-wrap to keep their
+          // conditions for [_mergeFields].
+          final kept = inherited.isEmpty
+              ? sel
+              : InlineFragmentNode(
+                  directives: inherited,
+                  selectionSet: SelectionSetNode(selections: [sel]),
+                );
+          if (onType == null || onType == abstractName) {
+            common.add(kept);
+          } else if (memberNames.contains(onType)) {
+            byMember.putIfAbsent(onType, () => []).add(kept);
+          }
         }
       }
     }
 
-    visit(selectionSet, null);
+    visit(selectionSet, null, const []);
 
     final isInterface = interfaceTypesByName.containsKey(abstractName);
     String resolve(String base, SelectionSetNode sel, String? type) =>

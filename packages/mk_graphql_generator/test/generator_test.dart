@@ -2087,4 +2087,277 @@ void main() {
       expect(req, contains('message'));
     });
   });
+
+  group('Duplicate field selections are merged', () {
+    const schema = '''
+      type Friend { id: ID! name: String! nick: String! }
+      type User { id: ID! name: String! tags: [String!]! friend: Friend! }
+      type Post { id: ID! title: String! author: User! }
+      union Result = User | Post
+      type Query { user: User! search: Result! }
+    ''';
+
+    Future<Map<String, String>> generate(String ops) async =>
+        (await GeneratorOrchestrator.generateForGraphQLFile(
+          content: ops,
+          inputPath: 'lib/ops.graphql',
+          schemaPath: 'lib/schema.graphql',
+          schemaContent: schema,
+          useCache: false,
+        ))
+            .files;
+
+    /// `field name -> declared type` (prefixed `required ` when it is) of one
+    /// generated class, without the injected `typename`.
+    Map<String, String> fieldsOf(String code, String className) {
+      final params =
+          RegExp('const factory $className\\(\\{(.*?)\\}\\) =', dotAll: true)
+              .firstMatch(code);
+      expect(params, isNotNull, reason: '$className not generated:\n$code');
+      final body = params!.group(1)!.replaceAll(RegExp(r'@\w+\([^)]*\)'), '');
+      return {
+        for (final m
+            in RegExp(r'(required\s+)?([\w<>?]+)\s+(\w+),').allMatches(body))
+          if (m.group(3) != 'typename')
+            m.group(3)!:
+                '${m.group(1) == null ? '' : 'required '}${m.group(2)}',
+      };
+    }
+
+    test('a field selected directly and through a fragment keeps both',
+        () async {
+      final files = await generate(r'''
+        query Merge { user { friend { id } tags } ...More }
+        fragment More on Query { user { friend { name } } }
+      ''');
+      final model = files['generated/merge/merge_model.dart']!;
+
+      expect(fieldsOf(model, 'MergeUserModel').keys,
+          unorderedEquals(['friend', 'tags']));
+      expect(fieldsOf(model, 'MergeUserFriendModel'), {
+        'id': 'required String',
+        'name': 'required String',
+      });
+    });
+
+    test('merging applies at every depth and through inline fragments',
+        () async {
+      final files = await generate(r'''
+        query Deep {
+          user { friend { id } }
+          ... on Query { user { friend { name } } }
+          user { friend { nick } id }
+        }
+      ''');
+      final model = files['generated/deep/deep_model.dart']!;
+
+      expect(fieldsOf(model, 'DeepUserModel').keys,
+          unorderedEquals(['friend', 'id']));
+      expect(fieldsOf(model, 'DeepUserFriendModel').keys,
+          unorderedEquals(['id', 'name', 'nick']));
+    });
+
+    test('aliased selections of one field stay separate', () async {
+      final files = await generate(r'''
+        query Alias { a: user { id } b: user { name } }
+      ''');
+      final model = files['generated/alias/alias_model.dart']!;
+
+      expect(fieldsOf(model, 'AliasAModel').keys, ['id']);
+      expect(fieldsOf(model, 'AliasBModel').keys, ['name']);
+    });
+
+    test(
+        'a field with one unconditional occurrence stays required, in either '
+        'order', () async {
+      for (final ops in [
+        r'query Q($x: Boolean!) { user { id } user @include(if: $x) { id } }',
+        r'query Q($x: Boolean!) { user @include(if: $x) { id } user { id } }',
+      ]) {
+        final model = (await generate(ops))['generated/q/q_model.dart']!;
+        expect(fieldsOf(model, 'QModel'), {'user': 'required QUserModel'},
+            reason: ops);
+        expect(fieldsOf(model, 'QUserModel'), {'id': 'required String'},
+            reason: ops);
+      }
+    });
+
+    test(
+        'sub-fields only a conditional occurrence selects are nullable, since '
+        'the field can arrive without them', () async {
+      for (final ops in [
+        r'query Q($x: Boolean!) { user { id } user @include(if: $x) { name friend { id } } }',
+        r'query Q($x: Boolean!) { user @include(if: $x) { name friend { id } } user { id } }',
+      ]) {
+        final model = (await generate(ops))['generated/q/q_model.dart']!;
+        expect(fieldsOf(model, 'QModel'), {'user': 'required QUserModel'},
+            reason: ops);
+        expect(
+            fieldsOf(model, 'QUserModel'),
+            {
+              'id': 'required String',
+              'name': 'String?',
+              'friend': 'QUserFriendModel?',
+            },
+            reason: ops);
+        // Present whenever `friend` itself is.
+        expect(fieldsOf(model, 'QUserFriendModel'), {'id': 'required String'},
+            reason: ops);
+      }
+    });
+
+    test('a conditional fragment spread inside a conditional occurrence',
+        () async {
+      final model = (await generate(r'''
+        query Q($x: Boolean!) { user { id } user @include(if: $x) { ...Names } }
+        fragment Names on User { name }
+      '''))['generated/q/q_model.dart']!;
+
+      expect(fieldsOf(model, 'QUserModel'),
+          {'id': 'required String', 'name': 'String?'});
+    });
+
+    test('differently conditioned occurrences make everything nullable',
+        () async {
+      final model = (await generate(r'''
+        query Q($x: Boolean!, $y: Boolean!) {
+          user @include(if: $x) { id }
+          user @include(if: $y) { name }
+        }
+      '''))['generated/q/q_model.dart']!;
+
+      expect(fieldsOf(model, 'QModel'), {'user': 'QUserModel?'});
+      expect(
+          fieldsOf(model, 'QUserModel'), {'id': 'String?', 'name': 'String?'});
+    });
+
+    test('identically conditioned occurrences keep their sub-fields required',
+        () async {
+      final model = (await generate(r'''
+        query Q($x: Boolean!) {
+          user @include(if: $x) { id }
+          user @include(if: $x) { name }
+        }
+      '''))['generated/q/q_model.dart']!;
+
+      expect(fieldsOf(model, 'QModel'), {'user': 'QUserModel?'});
+      expect(fieldsOf(model, 'QUserModel'),
+          {'id': 'required String', 'name': 'required String'});
+    });
+
+    test('merging changes only the models, never the document sent', () async {
+      final files = await generate(
+          r'query Q($x: Boolean!) { user { id } ... on Query @include(if: $x) { user { name } } }');
+      final document = RegExp('r"""(.*?)"""', dotAll: true)
+          .firstMatch(files['generated/q/q_req.dart']!)!
+          .group(1)!
+          .replaceAll(RegExp(r'\s+'), ' ');
+
+      expect(
+          document,
+          r'query Q($x: Boolean!) { user { id } '
+          r'... on Query @include(if: $x) { user { name } } }');
+    });
+
+    test(
+        'an occurrence under a conditional fragment does not make its '
+        'sub-fields required, in either order', () async {
+      const fragment = 'fragment Names on Query { user { name } }';
+      for (final ops in [
+        r'query Q($x: Boolean!) { user { id } ... on Query @include(if: $x) { user { name } } }',
+        r'query Q($x: Boolean!) { ... on Query @include(if: $x) { user { name } } user { id } }',
+        'query Q(\$x: Boolean!) { ...Names @include(if: \$x) user { id } } $fragment',
+      ]) {
+        final model = (await generate(ops))['generated/q/q_model.dart']!;
+        expect(fieldsOf(model, 'QModel'), {'user': 'required QUserModel'},
+            reason: ops);
+        expect(fieldsOf(model, 'QUserModel'),
+            {'id': 'required String', 'name': 'String?'},
+            reason: ops);
+      }
+    });
+
+    test(
+        'a field conditional both directly and through a fragment is nullable, '
+        'in either order', () async {
+      for (final ops in [
+        r'query Q($x: Boolean!, $y: Boolean!) { user @include(if: $x) { id } ... on Query @include(if: $y) { user { name } } }',
+        r'query Q($x: Boolean!, $y: Boolean!) { ... on Query @include(if: $y) { user { name } } user @include(if: $x) { id } }',
+      ]) {
+        final model = (await generate(ops))['generated/q/q_model.dart']!;
+        expect(fieldsOf(model, 'QModel'), {'user': 'QUserModel?'}, reason: ops);
+        expect(
+            fieldsOf(model, 'QUserModel'), {'id': 'String?', 'name': 'String?'},
+            reason: ops);
+      }
+    });
+
+    test('a conditional fragment on a union member keeps its condition',
+        () async {
+      final model = (await generate(r'''
+        query Find($x: Boolean!) {
+          search {
+            ... on Post @include(if: $x) { author { name } }
+            ... on Post { author { id } }
+          }
+        }
+      '''))['generated/find/find_model.dart']!;
+
+      expect(fieldsOf(model, 'FindSearchPostAuthorModel'),
+          {'id': 'required String', 'name': 'String?'});
+    });
+
+    test('repeating the same sole spread keeps the shared fragment class',
+        () async {
+      final files = await generate(r'''
+        query Same { user { ...Basic } ...Again }
+        fragment Basic on User { id }
+        fragment Again on Query { user { ...Basic } }
+      ''');
+
+      expect(fieldsOf(files['generated/same/same_model.dart']!, 'SameModel'),
+          {'user': 'required BasicFragment'});
+    });
+
+    test('duplicates between common and member selections of a union merge',
+        () async {
+      final model = (await generate(r'''
+        query Find {
+          search {
+            ... on Post { author { id } }
+            ... on Post { author { name } }
+            ... on User { id }
+          }
+        }
+      '''))['generated/find/find_model.dart']!;
+
+      expect(fieldsOf(model, 'FindSearchPostAuthorModel').keys,
+          unorderedEquals(['id', 'name']));
+    });
+  });
+
+  group('Custom scalars declared only in the schema', () {
+    test('are typed String everywhere, including schema operations', () async {
+      final bundle = await GeneratorOrchestrator.generateForGraphQLFile(
+        content: '''
+          scalar Money
+          type Query { price(min: Money): Money! prices: [Money!]! }
+          type Mutation { pay(amount: Money!): Money! }
+        ''',
+        inputPath: 'lib/schema.graphql',
+        schemaPath: 'lib/schema.graphql',
+        useCache: false,
+      );
+      final barrel = bundle.files['generated/schema.gql.dart']!;
+
+      expect(barrel, isNot(contains('MoneyModel')));
+      expect(barrel,
+          contains(RegExp(r'Future<String> price\(\{\s*String\? min,')));
+      expect(barrel, contains('Future<List<String>> prices('));
+      expect(
+          barrel,
+          contains(
+              RegExp(r'Future<String> pay\(\{\s*required String amount,')));
+    });
+  });
 }

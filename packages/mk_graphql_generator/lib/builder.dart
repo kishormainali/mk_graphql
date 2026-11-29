@@ -170,6 +170,7 @@ class MkGraphQLBuilder implements Builder {
       packageName: inputId.package,
       customScalars: config.scalars,
       useCache: config.cache,
+      freezedPatterns: config.freezedPatterns,
       preParsed: parsed,
     );
 

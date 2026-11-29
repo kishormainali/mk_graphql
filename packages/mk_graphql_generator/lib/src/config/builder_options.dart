@@ -24,12 +24,18 @@ class MkGraphQLConfig {
   /// Defaults to [ValidationMode.error]; needs a schema to check against.
   final ValidationMode validate;
 
+  /// Whether generated freezed classes keep the `map`/`when` pattern
+  /// methods. Defaults to `false`: they are a large share of the generated
+  /// code, and `switch` covers them.
+  final bool freezedPatterns;
+
   const MkGraphQLConfig({
     this.schemaPath,
     this.sharedDir,
     this.cache = true,
     this.scalars = const {},
     this.validate = ValidationMode.error,
+    this.freezedPatterns = false,
   });
 
   /// [autoDetectedSchemaPath] lets a caller that already walked `lib/` for
@@ -79,12 +85,23 @@ class MkGraphQLConfig {
       });
     }
 
+    // 5. Freezed pattern methods (defaults to off)
+    final rawPatterns = cfg['freezed_patterns'] ?? cfg['freezedPatterns'];
+    if (rawPatterns != null && rawPatterns is! bool) {
+      throw ArgumentError.value(
+        rawPatterns,
+        'freezed_patterns',
+        'mk_graphql_generator: `freezed_patterns` must be true or false',
+      );
+    }
+
     return MkGraphQLConfig(
       schemaPath: schemaPath,
       sharedDir: sharedDir,
       cache: cache,
       scalars: Map.unmodifiable(scalars),
       validate: _parseValidate(cfg['validate']),
+      freezedPatterns: rawPatterns == true,
     );
   }
 

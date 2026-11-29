@@ -13,6 +13,7 @@ class SchemaUtilityGenerator {
     Map<String, String> customScalars = const {},
     List<UnionTypeDefinitionNode> unionTypes = const [],
     List<InterfaceTypeDefinitionNode> interfaceTypes = const [],
+    required bool freezedPatterns,
   }) {
     final buffer = StringBuffer();
     final queryType = objectTypes.firstWhere((o) => o.name.value == 'Query',
@@ -90,6 +91,7 @@ class SchemaUtilityGenerator {
         );
       }
       buffer.writeln(codegen.emitSpec(codegen.freezedDataClass(
+        freezedPatterns: freezedPatterns,
         className: varsClassName,
         fields: varFields,
         includeIfNull: false,
@@ -99,6 +101,7 @@ class SchemaUtilityGenerator {
       // .graphql operation: that lets a null, scalar or list result parse and
       // round-trip the cache, which stores only JSON objects.
       buffer.writeln(codegen.emitSpec(codegen.freezedDataClass(
+        freezedPatterns: freezedPatterns,
         className: wrapperName,
         fields: {rawName: returnTypeInfo},
       )));
@@ -130,6 +133,7 @@ class SchemaUtilityGenerator {
           '$opType $name${argsStr.isNotEmpty ? "($argsStr)" : ""} { $rawName${callArgsStr.isNotEmpty ? "($callArgsStr)" : ""}$selSetStr }';
 
       buffer.writeln(codegen.emitSpec(codegen.freezedRequestClass(
+        freezedPatterns: freezedPatterns,
         reqClassName: reqClassName,
         varsClassName: varsClassName,
         modelClassName: wrapperName,

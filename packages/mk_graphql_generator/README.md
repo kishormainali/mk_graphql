@@ -171,6 +171,10 @@ targets:
           #   off   - skip validation
           # Needs a schema; without one nothing is validated.
           validate: error
+
+          # Keep freezed's map/when methods on generated classes (default: false).
+          # They add much generated code; `switch` and `copyWith` work without them.
+          freezed_patterns: false
           
           # Map custom scalars to Dart types
           scalars:

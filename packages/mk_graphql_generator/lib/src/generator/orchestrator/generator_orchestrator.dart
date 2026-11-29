@@ -102,6 +102,8 @@ class GeneratorOrchestrator {
     String? packageName,
     Map<String, String> customScalars = const {},
     bool useCache = true,
+    // Keep freezed's `map`/`when` pattern methods on generated classes.
+    bool freezedPatterns = false,
     // Reuses an already-parsed document instead of parsing [content] again
     // on a [GeneratorCache] miss — [MkGraphQLBuilder] has one from
     // validating it.
@@ -121,6 +123,7 @@ class GeneratorOrchestrator {
         sharedDir: sharedDir,
         packageName: packageName,
         customScalars: customScalars,
+        freezedPatterns: freezedPatterns,
       );
       final cached = GeneratorCache.get(cacheKey);
       if (cached != null) {
@@ -141,14 +144,17 @@ class GeneratorOrchestrator {
 
     // 1-3. Schema-derived shared files → {sharedPrefix}enums|inputs|models
     _generateSchemaSharedFiles(ctx, files,
-        packageName: packageName, customScalars: customScalars);
+        packageName: packageName,
+        customScalars: customScalars,
+        freezedPatterns: freezedPatterns);
 
     // 4. Schema utilities (Req / Vars / extension from Query & Mutation fields)
-    final schemaUtilCode =
-        _generateSchemaUtilitiesCode(ctx, customScalars: customScalars);
+    final schemaUtilCode = _generateSchemaUtilitiesCode(ctx,
+        customScalars: customScalars, freezedPatterns: freezedPatterns);
 
     // 5. Operations from feature .graphql / .gql files
-    final ops = _generateOperations(ctx, customScalars: customScalars);
+    final ops = _generateOperations(ctx,
+        customScalars: customScalars, freezedPatterns: freezedPatterns);
 
     // 6. Root barrel file: generated/{fileName}.gql.dart
     _generateRootBarrel(
@@ -299,6 +305,7 @@ class GeneratorOrchestrator {
     Map<String, String> files, {
     String? packageName,
     Map<String, String> customScalars = const {},
+    required bool freezedPatterns,
   }) {
     // 1. Enums  → {sharedPrefix}enums/enums.dart
     if (ctx.isSchemaFile && ctx.parsed.enumTypes.isNotEmpty) {
@@ -318,6 +325,7 @@ class GeneratorOrchestrator {
         customScalars: customScalars,
         packageName: packageName,
         generatedDir: ctx.schemaGeneratedDir,
+        freezedPatterns: freezedPatterns,
       );
       inputFilesMap.forEach((path, code) {
         files['${ctx.sharedPrefix}$path'] = code;
@@ -343,6 +351,7 @@ class GeneratorOrchestrator {
         generatedDir: ctx.schemaGeneratedDir,
         unions: ctx.parsed.unionTypes,
         interfaces: ctx.parsed.interfaceTypes,
+        freezedPatterns: freezedPatterns,
       );
       objectFilesMap.forEach((path, code) {
         files['${ctx.sharedPrefix}$path'] = code;
@@ -357,6 +366,7 @@ class GeneratorOrchestrator {
   static String _generateSchemaUtilitiesCode(
     _GenContext ctx, {
     Map<String, String> customScalars = const {},
+    required bool freezedPatterns,
   }) {
     final queryType = ctx.parsed.objectTypes.firstWhere(
       (o) => o.name.value == 'Query',
@@ -379,6 +389,7 @@ class GeneratorOrchestrator {
     }
 
     return SchemaUtilityGenerator.generateSchemaUtilities(
+      freezedPatterns: freezedPatterns,
       objectTypes: ctx.parsed.objectTypes,
       enumNames: ctx.enumNames,
       inputNames: ctx.inputNames,
@@ -395,6 +406,7 @@ class GeneratorOrchestrator {
   static _OperationsResult _generateOperations(
     _GenContext ctx, {
     Map<String, String> customScalars = const {},
+    required bool freezedPatterns,
   }) {
     final classesBuffer = StringBuffer();
     final fileOpExtensions = StringBuffer();
@@ -465,6 +477,7 @@ class GeneratorOrchestrator {
           );
         }
         _generateFreezedClassWithTypes(
+          freezedPatterns: freezedPatterns,
           className: varsClassName,
           fields: varFields,
           buffer: classesBuffer,
@@ -559,6 +572,7 @@ class GeneratorOrchestrator {
                 : null;
 
             final targetModelName = _resolveSelectionModel(
+              freezedPatterns: freezedPatterns,
               baseName: '$name${fieldName.pascalCase}',
               selectionSet: sel.selectionSet!,
               schemaTypeName: schemaTypeName,
@@ -608,6 +622,7 @@ class GeneratorOrchestrator {
 
         // Always generate the operation-level data class (e.g. GetUserModel)
         _generateFreezedClassWithTypes(
+          freezedPatterns: freezedPatterns,
           className: modelClassName,
           fields: rootFields,
           buffer: selectionBuffer,
@@ -626,6 +641,7 @@ class GeneratorOrchestrator {
             printNode(fragmentsByName[fragName]!),
         ].join('\n\n');
         _generateFreezedRequest(
+          freezedPatterns: freezedPatterns,
           reqClassName: reqClassName,
           varsClassName: varsClassName,
           modelClassName: modelClassName,
@@ -905,8 +921,10 @@ class GeneratorOrchestrator {
     // breaks fromJson generation for required fields.
     bool includeIfNull = true,
     List<String> implementsTypes = const [],
+    required bool freezedPatterns,
   }) {
     buffer.writeln(codegen.emitSpec(codegen.freezedDataClass(
+      freezedPatterns: freezedPatterns,
       className: className,
       fields: fields,
       includeIfNull: includeIfNull,
@@ -922,8 +940,10 @@ class GeneratorOrchestrator {
     required String operationName,
     required String parseDataExpr,
     required StringBuffer buffer,
+    required bool freezedPatterns,
   }) {
     buffer.writeln(codegen.emitSpec(codegen.freezedRequestClass(
+      freezedPatterns: freezedPatterns,
       reqClassName: reqClassName,
       varsClassName: varsClassName,
       modelClassName: modelClassName,
@@ -1193,12 +1213,14 @@ class GeneratorOrchestrator {
     List<String> implementsTypes = const [],
     // Used as the class name as is (already reserved).
     String? fixedName,
+    required bool freezedPatterns,
   }) {
     final soleSpread = _asSoleFragmentSpread(selectionSet);
     if (soleSpread != null) {
       final fragmentDef = fragmentsByName[soleSpread.name.value];
       if (fragmentDef != null) {
         return _getOrGenerateFragmentModel(
+          freezedPatterns: freezedPatterns,
           fragmentDef: fragmentDef,
           enumNames: enumNames,
           inputNames: inputNames,
@@ -1233,6 +1255,7 @@ class GeneratorOrchestrator {
             _hasTypeConditionedSelections(
                 selectionSet, fragmentsByName, abstractMembers))) {
       _generateAbstractSelectionModel(
+        freezedPatterns: freezedPatterns,
         abstractName: schemaTypeName!,
         memberNames: abstractMembers,
         className: className,
@@ -1277,6 +1300,7 @@ class GeneratorOrchestrator {
             ? SchemaGenerator.unwrapTypeName(childSchemaFieldDef.type)
             : null;
         final childModel = _resolveSelectionModel(
+          freezedPatterns: freezedPatterns,
           baseName: '$baseName${childName.pascalCase}',
           selectionSet: child.selectionSet!,
           schemaTypeName: childSchemaTypeName,
@@ -1320,6 +1344,7 @@ class GeneratorOrchestrator {
     }
 
     _generateFreezedClassWithTypes(
+      freezedPatterns: freezedPatterns,
       className: className,
       fields: fields,
       buffer: buffer,
@@ -1403,6 +1428,7 @@ class GeneratorOrchestrator {
     required Map<String, String> fragmentClassNames,
     required StringBuffer fragmentsBuffer,
     required _ClassNames classNames,
+    required bool freezedPatterns,
   }) {
     final common = <SelectionNode>[];
     final byMember = <String, List<SelectionNode>>{};
@@ -1442,6 +1468,7 @@ class GeneratorOrchestrator {
     final isInterface = interfaceTypesByName.containsKey(abstractName);
     String resolve(String base, SelectionSetNode sel, String? type) =>
         _resolveSelectionModel(
+          freezedPatterns: freezedPatterns,
           baseName: base,
           selectionSet: sel,
           schemaTypeName: type,
@@ -1504,6 +1531,7 @@ class GeneratorOrchestrator {
     required Map<String, String> fragmentClassNames,
     required StringBuffer fragmentsBuffer,
     required _ClassNames classNames,
+    required bool freezedPatterns,
   }) {
     final fragmentName = fragmentDef.name.value;
     final cached = fragmentModelCache[fragmentName];
@@ -1515,6 +1543,7 @@ class GeneratorOrchestrator {
     fragmentModelCache[fragmentName] = className;
 
     _resolveSelectionModel(
+      freezedPatterns: freezedPatterns,
       baseName: fragmentName.pascalCase,
       selectionSet: fragmentDef.selectionSet,
       schemaTypeName: fragmentDef.typeCondition.on.name.value,

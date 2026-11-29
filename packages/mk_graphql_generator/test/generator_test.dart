@@ -147,24 +147,24 @@ void main() {
 
       // Verify Input File
       final inputContent = bundle.files['generated/inputs/inputs.dart']!;
-      expect(inputContent, contains('@freezed'));
+      expect(inputContent, contains('@Freezed('));
       expect(inputContent, contains(r'UserFilterInput with _$UserFilterInput'));
 
       // Verify Model File
       final modelContent = bundle.files['generated/models/models.dart']!;
-      expect(modelContent, contains('@freezed'));
+      expect(modelContent, contains('@Freezed('));
       expect(modelContent,
           contains(r'UserResponseModel with _$UserResponseModel'));
       expect(modelContent, contains('required String id'));
 
       // Verify Operation Vars, Model, & Request
       final varContent = bundle.files['generated/schema.gql.dart']!;
-      expect(varContent, contains('@freezed'));
+      expect(varContent, contains('@Freezed('));
       expect(varContent, contains(r'GetUserVars with _$GetUserVars'));
       expect(varContent, contains('required String id'));
 
       final reqContent = bundle.files['generated/schema.gql.dart']!;
-      expect(reqContent, contains('@freezed'));
+      expect(reqContent, contains('@Freezed('));
       expect(
           reqContent,
           contains(
@@ -753,7 +753,7 @@ void main() {
       );
 
       final varFile = featureBundle.files['generated/status.gql.dart']!;
-      expect(varFile, contains('@freezed'));
+      expect(varFile, contains('@Freezed('));
 
       final reqFile = featureBundle.files['generated/status.gql.dart']!;
       expect(reqFile, contains('CancelToken? cancelToken'));
@@ -1279,7 +1279,7 @@ void main() {
       // "Dart reserved keywords" test below, which generates for the
       // schema file directly, covers that it stays typename-free too.)
       final varsClass =
-          RegExp(r'class GetItemByIdVars\b.*?(?=@freezed)', dotAll: true)
+          RegExp(r'class GetItemByIdVars\b.*?(?=@Freezed\()', dotAll: true)
               .firstMatch(opModel)!
               .group(0)!;
       expect(varsClass, isNot(contains('typename')));

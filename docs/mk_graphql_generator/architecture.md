@@ -63,7 +63,7 @@ A request's wire document must be self-contained: if an operation spreads `...Us
 
 ## Caching (`GeneratorCache`)
 
-Two-tier (in-memory `Map`, then on-disk JSON under `.dart_tool/mk_graphql_cache/`) cache keyed by SHA-256 of `{cache format version}::{input path}::{input content}::{schema content}::{shared_dir}::{package name}`. Bump `GeneratorCache.version` whenever a change to the orchestrator/schema generator would produce different output for the *same* inputs — otherwise stale disk-cached bundles from a previous generator version would be served unchanged. `useCache: false` (or the [`cache: false`](configuration.md#cache) `build.yaml` option) bypasses both tiers.
+Two-tier (in-memory `Map`, then on-disk JSON under `.dart_tool/mk_graphql_cache/`) cache keyed by SHA-256 of `{cache format version}::{input path}::{input content}::{schema content digest}::{shared_dir}::{package name}::{custom scalars}::{freezed_patterns}`. Bump `GeneratorCache.version` whenever a change to the orchestrator/schema generator would produce different output for the *same* inputs — otherwise stale disk-cached bundles from a previous generator version would be served unchanged. `useCache: false` (or the [`cache: false`](configuration.md#cache) `build.yaml` option) bypasses both tiers.
 
 The in-memory map is LRU-capped (`GeneratorCache.maxMemoryEntries`, default 500) — insertion order doubles as recency order, `get` re-inserts a hit at the end, and `put` evicts the oldest entry once over the cap — so a long-lived `build_runner watch` session doesn't grow it forever. The on-disk cache is pruned by mtime past `GeneratorCache.maxDiskEntries` (default 2000), checked every 200 writes rather than on every single one, to amortize the directory-listing cost.
 

@@ -12,7 +12,7 @@ In your `pubspec.yaml`:
 dependencies:
   flutter:
     sdk: flutter
-  mk_graphql: ^1.2.2
+  mk_graphql: ^1.6.0
 ```
 
 

@@ -200,7 +200,7 @@ class SchemaGenerator {
             o.name.value != 'Mutation' &&
             o.name.value != 'Subscription')
         .toList();
-    if (filtered.isEmpty) return const {};
+    if (filtered.isEmpty && abstractMembers.isEmpty) return const {};
 
     var needsEnumImport = false;
     var needsInputImport = false;

@@ -22,7 +22,7 @@ lib/graphql/
 
 Each `.graphql`/`.gql` file produces **one library**, `generated/{fileName}.gql.dart` beside it. It declares every `Vars`, model, `Req` and fragment class of that file plus its `GraphQLClient` extension, and re-exports the shared enums, inputs and schema models. That one import is all you need.
 
-The schema file additionally produces `enums/enums.dart`, `inputs/inputs.dart` and `models/models.dart`; they and the schema library are written to [`shared_dir`](configuration.md#shared_dir). Parts are only emitted for a library that has classes.
+The schema file additionally produces `enums/enums.dart`, `inputs/inputs.dart` and `models/models.dart` (the last only if [`schema_operations`](configuration.md#schema_operations) leaves any models); they and the schema library are written to [`shared_dir`](configuration.md#shared_dir). Parts are only emitted for a library that has classes.
 
 The set of output files depends only on input paths and `build.yaml`, never on file contents, so `dart run build_runner watch` picks up added or removed operations, fragments, files and schema types. Restart it after changing `build.yaml`. Without `schema_path`, the schema file is looked up once, so create it before starting the build.
 
@@ -45,7 +45,7 @@ A `subscription` operation (from a `.graphql` file, or a field of the schema's `
 
 ## Schema-driven operations
 
-Beyond whatever you write in `.graphql` operation files, **every field on `Query`, `Mutation` and `Subscription` in the schema** gets a `{Field}Req`/`{Field}Vars` pair and `GraphQLClient` extension methods (`client.{field}(...)`, `client.{field}Stream(...)`, `client.refetch{Field}(...)`; a subscription gets the single stream method) in `schema.gql.dart`, with no field-level trimming. This is a convenience for ad-hoc calls; anything you hand-write a `.graphql` operation for gets the trimmed, operation-scoped model described below instead.
+Beyond whatever you write in `.graphql` operation files, **every field on `Query`, `Mutation` and `Subscription` in the schema** (or the ones chosen by [`schema_operations`](configuration.md#schema_operations)) gets a `{Field}Req`/`{Field}Vars` pair and `GraphQLClient` extension methods (`client.{field}(...)`, `client.{field}Stream(...)`, `client.refetch{Field}(...)`; a subscription gets the single stream method) in `schema.gql.dart`, with no field-level trimming. This is a convenience for ad-hoc calls; anything you hand-write a `.graphql` operation for gets the trimmed, operation-scoped model described below instead.
 
 The extension methods return the field itself, typed with the schema's nullability (`Future<UserModel?> user(...)` for `user(id: ID!): User`).
 
@@ -120,7 +120,7 @@ Fragment spreads are resolved transitively (a fragment spreading another fragmen
 
 ### What `models/models.dart` is for
 
-The schema-wide `{Type}Model` classes are still generated — one per non-root object type in the schema, all declared together in `models/models.dart` — because [schema-driven operations](#schema-driven-operations) and any code you write by hand need a way to reference "the full shape of a `User`". They are simply never used to deserialize a hand-written operation's trimmed response.
+The schema-wide `{Type}Model` classes are still generated — by default one per non-root object type in the schema, fewer or none under [`schema_operations`](configuration.md#schema_operations), all declared together in `models/models.dart` — because [schema-driven operations](#schema-driven-operations) and any code you write by hand need a way to reference "the full shape of a `User`". They are simply never used to deserialize a hand-written operation's trimmed response.
 
 ## Enums
 

@@ -40,6 +40,28 @@ Directory (relative to the project) where schema-wide artifacts are written: `en
 
 See [Architecture](architecture.md#caching) for how the cache key is computed.
 
+## `schema_operations`
+
+Which `Query`, `Mutation` and `Subscription` fields get [schema-driven operations](generated-output.md#schema-driven-operations).
+
+```yaml
+schema_operations: none              # no schema-wide requests or models
+# schema_operations: [user, rename]  # only these fields
+```
+
+| Value | Generated |
+|---|---|
+| `all` (default, or `true`) | Requests, client methods and `{Type}Model` classes for the whole schema |
+| `none` (or `false`, or `[]`) | None of those; `models/models.dart` is not written |
+| A list of field names | Requests and client methods for those fields, and models for exactly the types their results can reach |
+
+- Enums and inputs are always generated, and so is everything from your own `.graphql` operation files: their models never use the schema-wide ones.
+- A name in a list matches a field of that name on any of the three root types. A name that matches none fails the schema file's build; errors in other files that follow from it go away once it is fixed.
+- A reached union or interface brings all its members. A reached type no longer `implements` the model of a union or interface that nothing reaches.
+- Turning this down removes classes: code that used `client.{field}(...)` or a `{Type}Model` that is no longer generated stops compiling.
+- Accepts `schema_operations` or `schemaOperations`; any other value is an error.
+- Why you might: on a synthetic project with 150 object types and 60 queries and 60 mutations, `none` cut builder time by 40% and `dart analyze` time by 29%, and a rebuild after adding a field to a type no operation selects fell from 9.5 s to 0.6 s (types operations do select were not measured).
+
 ## `freezed_patterns`
 
 - **Default**: `false`. Generated freezed classes are annotated `@Freezed(map: FreezedMapOptions.none, when: FreezedWhenOptions.none)`, so freezed writes no `{Class}Patterns` extension (`map`, `maybeMap`, `mapOrNull`, `when`, `maybeWhen`, `whenOrNull`). `copyWith`, equality, `toString` and JSON support are unaffected, and so are your own freezed classes.

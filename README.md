@@ -143,6 +143,10 @@ targets:
 
           # Keep freezed's map/when methods on generated classes (default: false)
           freezed_patterns: false
+
+          # Schema-wide requests and models: all (default), none, or a list
+          # of Query/Mutation/Subscription fields
+          schema_operations: all
           
           # Map custom GraphQL scalars to Dart types
           scalars:

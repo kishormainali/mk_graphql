@@ -29,6 +29,11 @@ class MkGraphQLConfig {
   /// code, and `switch` covers them.
   final bool freezedPatterns;
 
+  /// The `Query`/`Mutation`/`Subscription` fields to generate requests, client
+  /// methods and `{Type}Model` classes for. Null (the default) means all of
+  /// them; an empty set means none.
+  final Set<String>? schemaOperations;
+
   const MkGraphQLConfig({
     this.schemaPath,
     this.sharedDir,
@@ -36,6 +41,7 @@ class MkGraphQLConfig {
     this.scalars = const {},
     this.validate = ValidationMode.error,
     this.freezedPatterns = false,
+    this.schemaOperations,
   });
 
   /// [autoDetectedSchemaPath] lets a caller that already walked `lib/` for
@@ -102,6 +108,9 @@ class MkGraphQLConfig {
       scalars: Map.unmodifiable(scalars),
       validate: _parseValidate(cfg['validate']),
       freezedPatterns: rawPatterns == true,
+      schemaOperations: _parseSchemaOperations(
+        cfg['schema_operations'] ?? cfg['schemaOperations'],
+      ),
     );
   }
 
@@ -119,6 +128,27 @@ class MkGraphQLConfig {
       'validate',
       'mk_graphql_generator: `validate` must be one of '
           '${ValidationMode.values.map((m) => m.name).join(', ')}',
+    );
+  }
+
+  /// `all` (default), `none` or a list of root field names; a boolean means
+  /// all/none. Returns null for all of them. Anything else throws.
+  static Set<String>? _parseSchemaOperations(Object? raw) {
+    if (raw == null || raw == true) return null;
+    if (raw == false) return const {};
+    if (raw is String) {
+      final text = raw.trim().toLowerCase();
+      if (text == 'all') return null;
+      if (text == 'none') return const {};
+    } else if (raw is List &&
+        raw.every((field) => field is String && field.trim().isNotEmpty)) {
+      return Set.unmodifiable(raw.map((field) => (field as String).trim()));
+    }
+    throw ArgumentError.value(
+      raw,
+      'schema_operations',
+      'mk_graphql_generator: `schema_operations` must be all, none or a list '
+          'of Query/Mutation/Subscription field names',
     );
   }
 

@@ -175,6 +175,11 @@ targets:
           # Keep freezed's map/when methods on generated classes (default: false).
           # They add much generated code; `switch` and `copyWith` work without them.
           freezed_patterns: false
+
+          # Which Query/Mutation/Subscription fields get schema-wide requests,
+          # client methods and {Type}Model classes: all (default), none, or a
+          # list such as [user, rename]. Operation files are unaffected.
+          schema_operations: all
           
           # Map custom scalars to Dart types
           scalars:

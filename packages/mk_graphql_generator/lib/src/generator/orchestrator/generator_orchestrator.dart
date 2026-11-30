@@ -10,6 +10,7 @@ import '../../cache/generator_cache.dart';
 import '../../parser/graphql_parser.dart';
 import '../../parser/inline_fragment_types.dart';
 import '../../parser/schema_memo.dart';
+import '../../parser/schema_selection.dart';
 import '../dart_codegen.dart' as codegen;
 import '../schema/schema_generator.dart';
 import '../schema/schema_utility_generator.dart';
@@ -54,6 +55,7 @@ typedef _GenContext = ({
   Set<String> inputNames,
   Set<String> scalarNames,
   Set<String> sharedModelNames,
+  SchemaSelection? selection,
 });
 
 /// What [GeneratorOrchestrator._generateOperations] produced, for
@@ -104,6 +106,9 @@ class GeneratorOrchestrator {
     bool useCache = true,
     // Keep freezed's `map`/`when` pattern methods on generated classes.
     bool freezedPatterns = false,
+    // The schema root fields to generate requests, client methods and models
+    // for; null for all of them.
+    Set<String>? schemaOperations,
     // Reuses an already-parsed document instead of parsing [content] again
     // on a [GeneratorCache] miss — [MkGraphQLBuilder] has one from
     // validating it.
@@ -124,6 +129,7 @@ class GeneratorOrchestrator {
         packageName: packageName,
         customScalars: customScalars,
         freezedPatterns: freezedPatterns,
+        schemaOperations: schemaOperations,
       );
       final cached = GeneratorCache.get(cacheKey);
       if (cached != null) {
@@ -138,7 +144,16 @@ class GeneratorOrchestrator {
       schemaPath: schemaPath,
       sharedDir: sharedDir,
       schemaContent: schemaContent,
+      schemaOperations: schemaOperations,
     );
+    // Reported by the schema file only, not again by every operation file.
+    final unknown = ctx.selection?.unknownFields ?? const {};
+    if (ctx.isSchemaFile && unknown.isNotEmpty) {
+      throw FormatException(
+        'schema_operations lists ${unknown.join(', ')}: the schema has no '
+        'Query, Mutation or Subscription field of that name.',
+      );
+    }
 
     final files = <String, String>{};
 
@@ -185,6 +200,7 @@ class GeneratorOrchestrator {
     String? schemaPath,
     String? sharedDir,
     String? schemaContent,
+    Set<String>? schemaOperations,
   }) {
     // A file is the schema when its path matches schemaPath or its basename is 'schema'
     final fileName = p.basenameWithoutExtension(inputPath);
@@ -259,21 +275,20 @@ class GeneratorOrchestrator {
           .map((s) => s.name.value),
     };
 
+    final selection = schemaParsed == null
+        ? null
+        : SchemaSelection.of(schemaParsed, schemaOperations);
+
     // Names of the shared `{Type}Model` classes declared in the schema's
     // models.dart barrel (excludes root Query/Mutation/Subscription, which
-    // never get their own generated model class). Only consumed by the
-    // schema-driven client extension (_generateSchemaUtilitiesCode) —
-    // per-operation response models (_generateOperations) are always
-    // scoped to the operation's own selection.
+    // never get their own generated model class); empty means there is no
+    // such file. Only consumed by the schema-driven client extension
+    // (_generateSchemaUtilitiesCode) — per-operation response models
+    // (_generateOperations) are always scoped to the operation's own
+    // selection.
     final sharedModelNames = <String>{
-      for (final t in schemaObjectTypesByName.keys)
-        if (t != 'Query' && t != 'Mutation' && t != 'Subscription')
-          '${t.pascalCase}Model',
-      for (final u in schemaParsed?.unionTypes ?? <UnionTypeDefinitionNode>[])
-        '${u.name.value.pascalCase}Model',
-      for (final i
-          in schemaParsed?.interfaceTypes ?? <InterfaceTypeDefinitionNode>[])
-        '${i.name.value.pascalCase}Model',
+      for (final name in selection?.modelTypeNames ?? const <String>[])
+        '${name.pascalCase}Model',
     };
 
     return (
@@ -292,6 +307,7 @@ class GeneratorOrchestrator {
       inputNames: inputNames,
       scalarNames: scalarNames,
       sharedModelNames: sharedModelNames,
+      selection: selection,
     );
   }
 
@@ -340,17 +356,17 @@ class GeneratorOrchestrator {
     // Per-operation response models (_generateOperations) never reuse
     // these — each .graphql selection gets its own model scoped to
     // exactly the fields it queried.
-    if (ctx.isSchemaFile && ctx.parsed.objectTypes.isNotEmpty) {
+    if (ctx.isSchemaFile && ctx.sharedModelNames.isNotEmpty) {
       final objectFilesMap = SchemaGenerator.generateObjectTypes(
-        ctx.parsed.objectTypes,
+        ctx.selection!.modelObjects,
         ctx.enumNames,
         ctx.inputNames,
         scalarNames: ctx.scalarNames,
         customScalars: customScalars,
         packageName: packageName,
         generatedDir: ctx.schemaGeneratedDir,
-        unions: ctx.parsed.unionTypes,
-        interfaces: ctx.parsed.interfaceTypes,
+        unions: ctx.selection!.unions,
+        interfaces: ctx.selection!.interfaces,
         freezedPatterns: freezedPatterns,
       );
       objectFilesMap.forEach((path, code) {
@@ -368,29 +384,16 @@ class GeneratorOrchestrator {
     Map<String, String> customScalars = const {},
     required bool freezedPatterns,
   }) {
-    final queryType = ctx.parsed.objectTypes.firstWhere(
-      (o) => o.name.value == 'Query',
-      orElse: () =>
-          ObjectTypeDefinitionNode(name: NameNode(value: 'Query'), fields: []),
-    );
-    final mutationType = ctx.parsed.objectTypes.firstWhere(
-      (o) => o.name.value == 'Mutation',
-      orElse: () => ObjectTypeDefinitionNode(
-          name: NameNode(value: 'Mutation'), fields: []),
-    );
-
-    final hasSubscriptions = ctx.parsed.objectTypes.any(
-      (o) => o.name.value == 'Subscription' && o.fields.isNotEmpty,
-    );
-    if (queryType.fields.isEmpty &&
-        mutationType.fields.isEmpty &&
-        !hasSubscriptions) {
-      return '';
-    }
+    final objectTypes =
+        ctx.isSchemaFile ? ctx.selection!.objectTypes : ctx.parsed.objectTypes;
+    final hasOperations = objectTypes.any((o) =>
+        const {'Query', 'Mutation', 'Subscription'}.contains(o.name.value) &&
+        o.fields.isNotEmpty);
+    if (!hasOperations) return '';
 
     return SchemaUtilityGenerator.generateSchemaUtilities(
       freezedPatterns: freezedPatterns,
-      objectTypes: ctx.parsed.objectTypes,
+      objectTypes: objectTypes,
       enumNames: ctx.enumNames,
       inputNames: ctx.inputNames,
       scalarNames: ctx.scalarNames,
@@ -737,13 +740,7 @@ class GeneratorOrchestrator {
       (
         'models',
         ctx.sharedModelNames,
-        ctx.isSchemaFile
-            ? ctx.parsed.objectTypes.any((o) => !const [
-                  'Query',
-                  'Mutation',
-                  'Subscription'
-                ].contains(o.name.value))
-            : ctx.sharedModelNames.isNotEmpty,
+        ctx.sharedModelNames.isNotEmpty,
       ),
     ];
 

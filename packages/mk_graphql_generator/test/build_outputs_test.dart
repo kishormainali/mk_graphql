@@ -36,6 +36,7 @@ Future<Set<String>> _written(
     inputPath: input,
     schemaPath: schemaPath,
     sharedDir: builder.config.sharedDir,
+    schemaOperations: builder.config.schemaOperations,
     schemaContent: input == schemaPath ? null : _schema,
     useCache: false,
   );
@@ -77,15 +78,21 @@ void main() {
       },
       'a schema directly in lib': {'schema_path': 'lib/schema.graphql'},
       'a .gql schema': {'schema_path': 'lib/graphql/schema.gql'},
+      'no schema operations': {...configured, 'schema_operations': 'none'},
+      'one schema operation': {
+        ...configured,
+        'schema_operations': ['user'],
+      },
     };
     cases.forEach((name, options) {
       test('cover everything written, with $name', () async {
         final builder = _builder(options);
-        final schema = options['schema_path']!;
+        final schema = options['schema_path']! as String;
 
         for (final (input, content) in [
           (schema, _schema),
-          (schema, 'type Query { a: Int }'),
+          if (!options.containsKey('schema_operations'))
+            (schema, 'type Query { a: Int }'),
           ('lib/features/user.graphql', _operations),
           ('lib/user.graphql', 'fragment Only on User { id }'),
         ]) {
@@ -100,7 +107,7 @@ void main() {
       test('never name one file twice, with $name', () {
         final builder = _builder(options);
         final inputs = [
-          options['schema_path']!,
+          options['schema_path']! as String,
           'lib/graphql/user.graphql',
           'lib/graphql/post.graphql',
           'lib/user.graphql',

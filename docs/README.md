@@ -26,6 +26,6 @@ This repository is a monorepo with two published packages:
 ## mk_graphql_generator (codegen)
 
 - [Getting Started](mk_graphql_generator/getting-started.md) — schema + operation files, running `build_runner`, using generated code.
-- [Configuration](mk_graphql_generator/configuration.md) — `build.yaml` options (`schema_path`, `shared_dir`, `cache`, `freezed_patterns`).
+- [Configuration](mk_graphql_generator/configuration.md) — `build.yaml` options (`schema_path`, `shared_dir`, `cache`, `schema_operations`, `freezed_patterns`).
 - [Generated Output & Model Sharing](mk_graphql_generator/generated-output.md) — file layout, and the rules that decide when a response type reuses a shared schema model versus generating an operation-scoped one.
 - [Architecture](mk_graphql_generator/architecture.md) — internal pipeline: parser → schema generator → orchestrator → cache, for contributors.

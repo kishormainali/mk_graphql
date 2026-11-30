@@ -4,7 +4,11 @@ import 'package:mk_graphql_generator/src/cache/generator_cache.dart';
 import 'package:mk_graphql_generator/src/generator/orchestrator/generator_orchestrator.dart';
 import 'package:test/test.dart';
 
+import 'support/isolated_cache.dart';
+
 void main() {
+  useOwnCacheDirectory();
+
   group('GeneratorCache', () {
     late int originalMaxMemoryEntries;
 

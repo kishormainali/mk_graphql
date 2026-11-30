@@ -4,7 +4,11 @@ import 'package:mk_graphql_generator/src/generator/orchestrator/generator_orches
 import 'package:mk_graphql_generator/src/generator/schema/schema_generator.dart';
 import 'package:mk_graphql_generator/src/parser/graphql_parser.dart';
 
+import 'support/isolated_cache.dart';
+
 void main() {
+  useOwnCacheDirectory();
+
   group('GeneratorOrchestrator Tests with Structured Folders & Extensions', () {
     test(
         'interfaces: schema model, operation fragments, and root field auto-selection',

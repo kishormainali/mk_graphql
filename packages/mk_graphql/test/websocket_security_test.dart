@@ -126,6 +126,44 @@ void main() {
     });
   });
 
+  group('redirects on the pinned route', () {
+    test('a 302 to http:// is not followed in cleartext', () async {
+      var cleartextHits = 0;
+      final plain = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => plain.close(force: true));
+      plain.listen((req) {
+        cleartextHits++;
+        req.response.close();
+      });
+      final cert = File('test/fixtures/localhost_cert.pem');
+      final key = File('test/fixtures/localhost_key.pem');
+      final ctx = SecurityContext()
+        ..useCertificateChain(cert.path)
+        ..usePrivateKey(key.path);
+      final redirector = await HttpServer.bindSecure(
+        InternetAddress.loopbackIPv4,
+        0,
+        ctx,
+      );
+      addTearDown(() => redirector.close(force: true));
+      redirector.listen((req) {
+        req.response
+          ..statusCode = 302
+          ..headers.set('location', 'http://127.0.0.1:${plain.port}/graphql')
+          ..close();
+      });
+      final pin = SslPinning(sha256Fingerprints: {serverFingerprint});
+      final c = connectWebSocket(
+        Uri.parse('wss://localhost:${redirector.port}/graphql'),
+        protocols: ['graphql-transport-ws'],
+        sslPinning: pin,
+      );
+      await expectLater(c.channel.ready, throwsA(anything));
+      c.release();
+      expect(cleartextHits, 0);
+    });
+  });
+
   group('cleartext and web fail closed', () {
     test('ws:// to an enabled, in-scope pinned host throws StateError', () {
       final pin = SslPinning(sha256Fingerprints: {serverFingerprint});

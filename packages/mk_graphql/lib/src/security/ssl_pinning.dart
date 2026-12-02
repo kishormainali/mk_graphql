@@ -24,7 +24,9 @@ import 'package:meta/meta.dart';
 /// connection limits, ...) are NOT mirrored to it; repeat them through
 /// `configurePinnedClient` in [applyTo]. The pinned client is strict and
 /// independent of [isEnabled]: it accepts only in-scope hosts whose leaf
-/// matches a pinned fingerprint, so redirects to other hosts fail closed.
+/// matches a pinned fingerprint. Redirects are NOT followed on pinned hosts
+/// (a 3xx is surfaced as the normal Dio response or error), so a pinned
+/// request can never be re-sent over cleartext or to another host.
 /// `WebSocketLink` takes the same policy and pins each WebSocket connect the
 /// same way, via [createPinnedHttpClient]; a `ws://` URL for a pinned host
 /// throws instead of connecting.
@@ -125,6 +127,34 @@ class SslPinning {
     return client;
   }
 
+  /// A `connectionFactory` for a pinned [HttpClient] that refuses every
+  /// non-TLS connection (such as a redirect to `http://`) and otherwise
+  /// connects like the client would: a TLS socket checked against the pinned
+  /// fingerprints, or a plain socket to the proxy when one is used (the client
+  /// then tunnels and upgrades it itself).
+  @internal
+  Future<ConnectionTask<Socket>> connectPinned(
+    Uri url,
+    String? proxyHost,
+    int? proxyPort,
+  ) {
+    if (url.scheme != 'https' && url.scheme != 'wss') {
+      throw SocketException(
+        'Refusing cleartext connection to ${url.host} on a pinned client '
+        '(${url.scheme}://).',
+      );
+    }
+    if (proxyHost != null) {
+      return Socket.startConnect(proxyHost, proxyPort!);
+    }
+    return SecureSocket.startConnect(
+      url.host,
+      url.port,
+      context: SecurityContext(withTrustedRoots: false),
+      onBadCertificate: (cert) => _isPinnedHost(url.host) && _matches(cert.der),
+    );
+  }
+
   bool _isPinnedHost(String host) =>
       _allowedHosts == null || _allowedHosts.contains(_normalizeHost(host));
 
@@ -213,8 +243,16 @@ class PinnedHttpClientAdapter implements HttpClientAdapter {
         message: message,
       );
     }
+    // Never follow redirects on the pinned route: a 3xx to `http://` would
+    // otherwise be re-sent (headers, body) in cleartext inside the pinned
+    // client. The 3xx surfaces as the normal Dio response/error instead.
+    final pinnedOptions = options.copyWith(followRedirects: false);
     try {
-      return await pinnedAdapter.fetch(options, requestStream, cancelFuture);
+      return await pinnedAdapter.fetch(
+        pinnedOptions,
+        requestStream,
+        cancelFuture,
+      );
     } on DioException catch (e, st) {
       if (_isCertFailure(e.error)) {
         Error.throwWithStackTrace(

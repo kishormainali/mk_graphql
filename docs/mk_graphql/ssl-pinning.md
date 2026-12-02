@@ -118,5 +118,5 @@ Pinned requests use their own `HttpClient`. Settings the app applied to the orig
 ## Limitations
 
 - **Web is unsupported.** The browser owns TLS. Passing `sslPinning` on web throws `UnsupportedError`; leave it out of web builds.
-- The pinned client trusts only in-scope hosts with a matching leaf. A redirect to another host fails closed. A rare `https` to `http` redirect issued by the pinned server itself is followed inside the client.
+- The pinned client trusts only in-scope hosts with a matching leaf. **Redirects are not followed on pinned hosts**: a 3xx answer surfaces as the normal Dio response or error (`DioExceptionType.badResponse`), so a pinned request is never re-sent over cleartext or to another host. A pinned GraphQL endpoint should not redirect; point `url` at the final address. Pinned WebSocket connects likewise refuse a redirect to a cleartext URL.
 - Pinning protects against a bad certificate, not against a compromised device or a patched app.

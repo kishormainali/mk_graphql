@@ -19,7 +19,8 @@ typedef WebSocketConnection = ({
 /// no system roots); otherwise it is a plain client. [debugProxy] is applied
 /// to whichever client is used, so a proxy that re-signs TLS fails a pinned
 /// host, as for HTTP. A cleartext (`ws://`) URL for a pinned host throws a
-/// [StateError] instead of connecting unpinned. The client is closed by the
+/// [StateError] instead of connecting unpinned, and a redirect of the upgrade
+/// request to a cleartext URL is refused on a pinned client. The client is closed by the
 /// returned `release`.
 WebSocketConnection connectWebSocket(
   Uri uri, {
@@ -48,6 +49,13 @@ WebSocketConnection connectWebSocket(
   }
   final client = pinned ? sslPinning.createPinnedHttpClient() : HttpClient();
   if (debugProxy != null) client.findProxy = debugProxy.findProxy;
+  if (pinned) {
+    // dart:io follows redirects of the upgrade request and offers no switch to
+    // turn that off, so refuse every non-TLS connection on the pinned client:
+    // a redirect to `http://` would otherwise re-send the upgrade request
+    // (headers included) in cleartext.
+    client.connectionFactory = sslPinning.connectPinned;
+  }
   onClientCreated?.call(client);
   final channel = IOWebSocketChannel.connect(
     uri,

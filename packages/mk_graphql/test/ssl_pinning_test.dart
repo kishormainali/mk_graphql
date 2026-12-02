@@ -258,7 +258,7 @@ void main() {
         expect(handled, 1);
       });
 
-      test('redirect to an unpinned host fails closed', () async {
+      Future<HttpServer> startRedirector(String location) async {
         final cert = File('test/fixtures/localhost_cert.pem');
         final key = File('test/fixtures/localhost_key.pem');
         final ctx = SecurityContext()
@@ -273,9 +273,53 @@ void main() {
         redirector.listen((req) {
           req.response
             ..statusCode = 302
-            ..headers.set('location', 'https://127.0.0.1:${server.port}/')
+            ..headers.set('location', location)
             ..close();
         });
+        return redirector;
+      }
+
+      test(
+        'redirects are not followed on a pinned host (other host)',
+        () async {
+          final redirector = await startRedirector(
+            'https://127.0.0.1:${server.port}/',
+          );
+          final dio = buildDio(
+            SslPinning(
+              sha256Fingerprints: {serverFingerprint},
+              allowedHosts: {'localhost'},
+            ),
+          );
+          await expectLater(
+            dio.getUri<String>(
+              Uri.parse('https://localhost:${redirector.port}/'),
+            ),
+            throwsA(
+              isA<DioException>().having(
+                (e) => e.response?.statusCode,
+                'statusCode',
+                302,
+              ),
+            ),
+          );
+          expect(handled, 0);
+        },
+      );
+
+      test('https->http redirect on a pinned host is not followed', () async {
+        var cleartextHits = 0;
+        final plain = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() => plain.close(force: true));
+        plain.listen((req) {
+          cleartextHits++;
+          req.response
+            ..write('leaked')
+            ..close();
+        });
+        final redirector = await startRedirector(
+          'http://127.0.0.1:${plain.port}/',
+        );
         final dio = buildDio(
           SslPinning(
             sha256Fingerprints: {serverFingerprint},
@@ -283,19 +327,47 @@ void main() {
           ),
         );
         await expectLater(
-          dio.getUri<String>(
+          dio.postUri<String>(
             Uri.parse('https://localhost:${redirector.port}/'),
+            data: 'secret',
+            options: Options(headers: {'Authorization': 'Bearer t'}),
           ),
           throwsA(
             isA<DioException>().having(
-              (e) => e.type,
-              'type',
-              DioExceptionType.badCertificate,
+              (e) => e.response?.statusCode,
+              'statusCode',
+              302,
             ),
           ),
         );
-        expect(handled, 0);
+        expect(cleartextHits, 0);
       });
+
+      test('caller options are not mutated by the pinned route', () async {
+        final dio = buildDio(
+          SslPinning(sha256Fingerprints: {serverFingerprint}),
+        );
+        final options = Options(followRedirects: true);
+        await dio.getUri<String>(url, options: options);
+        expect(options.followRedirects, isTrue);
+      });
+
+      test(
+        'unpinned route (pinning disabled) still follows redirects',
+        () async {
+          final redirector = await startRedirector(
+            'https://localhost:${server.port}/',
+          );
+          final dio = buildDio(
+            SslPinning(sha256Fingerprints: {'00' * 32}, enabled: () => false),
+          );
+          final res = await dio.getUri<String>(
+            Uri.parse('https://localhost:${redirector.port}/'),
+          );
+          expect(res.data, 'ok');
+          expect(handled, 1);
+        },
+      );
 
       test('createPinnedHttpClient rejects out-of-scope hosts', () async {
         final pin = SslPinning(

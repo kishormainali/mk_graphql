@@ -9,16 +9,25 @@ final RegExp _headerToken = RegExp(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$");
 /// Wraps [s] in POSIX single quotes, turning each inner `'` into `'\''`.
 String _sh(String s) => "'${s.replaceAll("'", r"'\''")}'";
 
-Object? _safe(Object? v, [int depth = 0]) {
-  if (depth > 50) return '<max depth>';
+Object? _safe(Object? v, [List<Object> path = const <Object>[]]) {
   if (v == null || v is String || v is bool || v is int) return v;
   if (v is double) return v.isFinite ? v : v.toString();
-  if (v is Map) {
-    return {for (final e in v.entries) '${e.key}': _safe(e.value, depth + 1)};
+  if (v is Map || v is Iterable) {
+    // `path` holds only the current ancestors, so shared (non-cyclic)
+    // subtrees are fine while a self-reference is cut immediately.
+    if (path.length > 50) return '<max depth>';
+    if (path.any((a) => identical(a, v))) return '<cycle>';
+    final next = [...path, v];
+    if (v is Map) {
+      return {for (final e in v.entries) '${e.key}': _safe(e.value, next)};
+    }
+    return [for (final e in v as Iterable) _safe(e, next)];
   }
-  if (v is Iterable) return [for (final e in v) _safe(e, depth + 1)];
   return v.toString();
 }
+
+// Control characters (CR, LF, NUL, DEL, ...) would corrupt a shell command.
+final RegExp _control = RegExp(r'[\x00-\x1f\x7f]');
 
 String _encode(Object? v, {String? indent}) {
   Object? toEncodable(Object? o) => o.toString();
@@ -26,6 +35,11 @@ String _encode(Object? v, {String? indent}) {
 }
 
 /// Formats [call] as a `curl` command.
+///
+/// Always uses POST: the original transport verb (e.g. GET for queries) is not
+/// preserved. Sensitive query parameters in [endpoint] are masked, so the
+/// command may need the real credential substituted before it is run.
+/// Control characters in header values are replaced by spaces.
 ///
 /// Pure formatting: [call] is assumed to be already redacted at capture time.
 /// The caller-supplied [endpoint] may carry secrets, so it is scrubbed with
@@ -39,12 +53,18 @@ String toCurl(
   required String endpoint,
   InspectorRedaction redaction = const InspectorRedaction(),
 }) {
-  final args = <String>["curl -X POST ${_sh(redaction.text(endpoint))}"];
+  final args = <String>[
+    "curl -X POST ${_sh(
+      // maxLength beyond the input length: scrubbing never lengthens text,
+      // so truncation can't trigger and corrupt the URL.
+      redaction.text(endpoint, maxLength: endpoint.length + 64),
+    )}",
+  ];
   var hasContentType = false;
   call.requestHeaders.forEach((name, value) {
     if (!_headerToken.hasMatch(name)) return;
     if (name.toLowerCase() == 'content-type') hasContentType = true;
-    args.add('-H ${_sh('$name: $value')}');
+    args.add('-H ${_sh('$name: ${value.replaceAll(_control, ' ')}')}');
   });
   if (!hasContentType) args.add("-H 'Content-Type: application/json'");
   final body = <String, Object?>{
@@ -66,7 +86,7 @@ String toJson(InspectedCall call) => _encode({
   'operationName': call.operationName,
   'operationType': call.operationType.name,
   'status': call.status.name,
-  'startedAt': call.startedAt.toIso8601String(),
+  'startedAt': call.startedAt.toUtc().toIso8601String(),
   'durationMs': call.duration?.inMilliseconds,
   'httpStatus': call.httpStatus,
   'document': call.document,
@@ -77,6 +97,10 @@ String toJson(InspectedCall call) => _encode({
   'transportError': call.transportError,
   'events': [
     for (final e in call.events)
-      {'at': e.at.toIso8601String(), 'data': e.data, 'errors': e.errors},
+      {
+        'at': e.at.toUtc().toIso8601String(),
+        'data': e.data,
+        'errors': e.errors,
+      },
   ],
 }, indent: '  ');

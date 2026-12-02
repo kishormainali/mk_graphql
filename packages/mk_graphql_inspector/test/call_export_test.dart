@@ -119,6 +119,99 @@ void main() {
     });
   });
 
+  group('toCurl hardening', () {
+    test('long endpoint is never truncated; secret masked, rest intact', () {
+      final path = '/${List.filled(2000, 'a').join()}';
+      final tail = List.filled(300, 'z').join();
+      final curl = toCurl(
+        _call(),
+        endpoint: 'https://a.test$path?token=abc&page=2&tail=$tail',
+      );
+      expect(curl, isNot(contains('truncated')));
+      expect(curl, isNot(contains('abc')));
+      expect(curl, contains('https://a.test$path?token='));
+      expect(curl, contains('&page=2&tail=$tail\''));
+    });
+
+    test('control characters in header values become spaces', () {
+      final curl = toCurl(
+        _call(headers: {'X-A': 'a\r\nb\u0000c\u007fd'}),
+        endpoint: 'https://a.test',
+      );
+      expect(curl, contains("-H 'X-A: a  b c d'"));
+    });
+
+    test('exact golden layout', () {
+      final curl = toCurl(
+        _call(
+          document: '{ a }',
+          variables: {'x': 1},
+          headers: {'Authorization': '***'},
+        ),
+        endpoint: 'https://a.test/g',
+      );
+      expect(
+        curl,
+        "curl -X POST 'https://a.test/g' \\\n"
+        "  -H 'Authorization: ***' \\\n"
+        "  -H 'Content-Type: application/json' \\\n"
+        '  --data-raw \'{"query":"{ a }","variables":{"x":1},'
+        '"operationName":"GetUser"}\'',
+      );
+    });
+
+    test('injection-style header names are skipped entirely', () {
+      final curl = toCurl(
+        _call(
+          headers: {
+            "X'q": '1',
+            r'X-$(id)': '1',
+            'X;y': '1',
+            'X-Nl\n': '1',
+            'X-Good': '1',
+          },
+        ),
+        endpoint: 'https://a.test',
+      );
+      expect(curl, isNot(contains("X'q")));
+      expect(curl, isNot(contains(r'$(id)')));
+      expect(curl, isNot(contains('X;y')));
+      expect(curl, isNot(contains('X-Nl')));
+      expect(curl, contains("-H 'X-Good: 1'"));
+    });
+
+    test('dangerous values only appear inside single quotes', () {
+      const nasty = "\$(id) `id` ! \n \u{1F600} '";
+      final curl = toCurl(
+        _call(document: 'q $nasty', variables: {'v': nasty}),
+        endpoint: 'https://a.test',
+      );
+      // Walk the command, tracking quote state; the unquoted regions may
+      // only contain whitespace, backslash continuations and plain tokens.
+      var inQuote = false;
+      final unquoted = StringBuffer();
+      for (var i = 0; i < curl.length; i++) {
+        final c = curl[i];
+        if (!inQuote &&
+            c == r'\' &&
+            i + 1 < curl.length &&
+            curl[i + 1] == "'") {
+          i++; // escaped quote between '...' segments
+        } else if (c == "'") {
+          inQuote = !inQuote;
+        } else if (!inQuote) {
+          unquoted.write(c);
+        }
+      }
+      expect(inQuote, isFalse);
+      expect(unquoted.toString(), matches(RegExp(r'^[\w\s\\\-]*$')));
+      expect(unquoted.toString(), isNot(contains(r'$')));
+      expect(unquoted.toString(), isNot(contains('`')));
+      expect(unquoted.toString(), isNot(contains('!')));
+      expect(curl, contains("'\\''"));
+    });
+  });
+
   group('toJson', () {
     test('round-trips with expected keys', () {
       final out = toJson(
@@ -162,6 +255,26 @@ void main() {
               as Map<String, dynamic>;
       expect(m['durationMs'], isNull);
       expect(m['httpStatus'], isNull);
+    });
+
+    test('timestamps are emitted in UTC', () {
+      final local = DateTime.fromMillisecondsSinceEpoch(0);
+      final m =
+          jsonDecode(toJson(_call(events: [InspectedEvent(at: local)])))
+              as Map<String, dynamic>;
+      expect(m['startedAt'], endsWith('Z'));
+      expect((m['events'] as List).single['at'], '1970-01-01T00:00:00.000Z');
+    });
+
+    test('multiple self-references complete quickly without throwing', () {
+      final cyc = <String, Object?>{};
+      cyc['a'] = cyc;
+      cyc['b'] = cyc;
+      cyc['c'] = cyc;
+      final sw = Stopwatch()..start();
+      final m = jsonDecode(toJson(_call(data: cyc))) as Map<String, dynamic>;
+      expect((m['responseData'] as Map)['a'], '<cycle>');
+      expect(sw.elapsedMilliseconds, lessThan(2000));
     });
   });
 }

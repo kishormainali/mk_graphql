@@ -13,6 +13,10 @@ enum InspectedStatus {
 
   /// The request failed before a GraphQL response was received.
   transportError,
+
+  /// The consumer cancelled the stream (or it ended) before any response
+  /// was recorded.
+  cancelled,
 }
 
 /// One payload received on a subscription stream.

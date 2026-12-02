@@ -6,3 +6,4 @@ library;
 export 'src/model/inspected_call.dart';
 export 'src/store/inspector_store.dart';
 export 'src/redaction/inspector_redaction.dart';
+export 'src/link/inspector_link.dart';

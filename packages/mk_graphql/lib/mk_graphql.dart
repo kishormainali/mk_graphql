@@ -32,6 +32,7 @@ export 'src/cache/hive_cache.dart';
 export 'src/client/client.dart';
 export 'src/client/composite_request.dart';
 
+export 'src/security/debug_proxy.dart';
 export 'src/security/ssl_pinning.dart';
 
 export 'src/scalars/scalars.dart';

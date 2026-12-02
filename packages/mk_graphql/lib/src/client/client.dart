@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:gql/ast.dart';
 import 'package:meta/meta.dart';
 import 'package:gql_exec/gql_exec.dart' as gql;
@@ -28,6 +29,8 @@ import '../link/transport/dio_link.dart';
 import '../link/transport/sse_link.dart';
 import '../link/transport/sse_single_connection_link.dart';
 import '../link/transport/websocket_link.dart';
+import '../security/debug_proxy.dart';
+import '../security/ssl_pinning.dart';
 
 /// Central GraphQL Client managing cache, links, and operation requests.
 ///
@@ -296,7 +299,30 @@ class GraphQLClient {
     /// (with `__typename`) and the resolved auth context, and may observe,
     /// modify or short-circuit a request before it reaches the network.
     List<Link> interceptors = const [],
+
+    /// Certificate pinning for the HTTP transport (queries, mutations, SSE,
+    /// token refresh). Applied to the resolved [dio] BEFORE [debugProxy], and
+    /// it MUTATES that instance: its adapter is replaced with a
+    /// [PinnedHttpClientAdapter], so a caller-supplied [dio] is changed and
+    /// throws [StateError] if it is already pinned or has no IO adapter.
+    /// When the policy's `allowedHosts` is `null`, only the hosts of [url],
+    /// [wsUrl] and [sseUrl] are pinned; otherwise `allowedHosts` is used as
+    /// given. WebSocket connections are not covered yet. Pinning rejects a
+    /// re-signing [debugProxy] for pinned hosts by design; share one flag
+    /// (`enabled: () => !proxying`) between the two. Not supported on web
+    /// (throws [UnsupportedError]).
+    SslPinning? sslPinning,
+
+    /// Routes HTTP traffic through a development proxy (HTTP Toolkit,
+    /// Charles, ...). Applied to the resolved [dio] AFTER [sslPinning], and
+    /// it MUTATES that instance's adapter(s), including a caller-supplied
+    /// [dio]. WebSocket connections are not proxied yet. TLS the proxy
+    /// re-signs fails [sslPinning] for pinned hosts; see there. Not supported
+    /// on web (throws [UnsupportedError]).
+    DebugProxy? debugProxy,
   }) {
+    _checkSecuritySupported(sslPinning, debugProxy);
+
     // Resolved once, here, and threaded through as a single non-null Dio —
     // AuthLink's own refresh requests must share this exact instance (same
     // interceptors, adapter) rather than each independently falling back to a
@@ -309,6 +335,17 @@ class GraphQLClient {
     // built-in Accept/Content-Type so they couldn't override those. They are
     // passed to each link that sends requests instead.
     final dioInstance = dio ?? Dio();
+
+    // Order matters: pin first, then proxy, so both routes are proxied.
+    if (sslPinning != null) {
+      (sslPinning.pinsAllHosts
+              ? sslPinning.withAllowedHosts(
+                  _endpointHosts([url, wsUrl, sseUrl]),
+                )
+              : sslPinning)
+          .applyTo(dioInstance);
+    }
+    debugProxy?.applyTo(dioInstance);
 
     final resolvedCallbacks = _resolveAuthCallbacks(
       accessTokenHeader: accessTokenHeader,
@@ -381,6 +418,8 @@ class GraphQLClient {
     int? maxConcurrentBackgroundRefetches,
     LoggerOptions loggerOptions = const LoggerOptions(),
     List<Link> interceptors = const [],
+    SslPinning? sslPinning,
+    DebugProxy? debugProxy,
   }) async {
     final resolvedCache = await (cache ?? InMemoryCache());
     return GraphQLClient(
@@ -408,7 +447,41 @@ class GraphQLClient {
       maxConcurrentBackgroundRefetches: maxConcurrentBackgroundRefetches,
       loggerOptions: loggerOptions,
       interceptors: interceptors,
+      sslPinning: sslPinning,
+      debugProxy: debugProxy,
     );
+  }
+
+  /// Overrides [kIsWeb] in tests.
+  @visibleForTesting
+  static bool? debugIsWeb;
+
+  static void _checkSecuritySupported(
+    SslPinning? sslPinning,
+    DebugProxy? debugProxy,
+  ) {
+    if ((sslPinning != null || debugProxy != null) && (debugIsWeb ?? kIsWeb)) {
+      throw UnsupportedError(
+        'sslPinning and debugProxy are not supported on web: the browser '
+        'owns TLS and proxy handling. Remove them for web builds.',
+      );
+    }
+  }
+
+  static Set<String> _endpointHosts(List<String?> urls) {
+    final hosts = {
+      for (final u in urls)
+        if (u != null && Uri.parse(u).host.isNotEmpty) Uri.parse(u).host,
+    };
+    if (hosts.isEmpty) {
+      // An empty scope would silently pin nothing; fail closed instead.
+      throw ArgumentError.value(
+        urls.first,
+        'url',
+        'has no host to derive the SSL pinning scope from',
+      );
+    }
+    return hosts;
   }
 
   GraphQLClient._({

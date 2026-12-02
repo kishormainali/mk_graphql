@@ -58,9 +58,25 @@ class SslPinning {
     }
   }
 
+  SslPinning._copy(SslPinning source, Set<String> allowedHosts)
+    : _fingerprints = source._fingerprints,
+      _enabled = source._enabled,
+      _allowedHosts = allowedHosts.map(_normalizeHost).toSet();
+
   final Set<String> _fingerprints;
   final bool Function()? _enabled;
   final Set<String>? _allowedHosts;
+
+  /// Whether this policy has no `allowedHosts` and so pins every host.
+  @internal
+  bool get pinsAllHosts => _allowedHosts == null;
+
+  /// Returns a copy of this policy restricted to [hosts], sharing the
+  /// fingerprints and the [enabled] switch. Used by `GraphQLClient` to limit a
+  /// policy without `allowedHosts` to the client's own endpoints.
+  @internal
+  SslPinning withAllowedHosts(Set<String> hosts) =>
+      SslPinning._copy(this, hosts);
 
   static String _normalize(String f) =>
       f.replaceAll(RegExp(r'[:\s]'), '').toLowerCase();

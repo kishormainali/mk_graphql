@@ -1,6 +1,7 @@
 import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 
 import '../model/inspected_call.dart';
 
@@ -35,6 +36,47 @@ class InspectorStore extends ChangeNotifier {
   final Map<int, InspectedCall> _live = <int, InspectedCall>{};
   int _nextId = 1;
   List<InspectedCall>? _snapshot;
+  bool _disposed = false;
+  bool _notifyPending = false;
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _calls.clear();
+    _live.clear();
+    _snapshot = const <InspectedCall>[];
+    super.dispose();
+  }
+
+  /// Notifies listeners unless disposed; defers to after the frame when called
+  /// while the framework is building/laying out/painting, coalescing repeats.
+  void _notify() {
+    if (_disposed) return;
+    SchedulerBinding? binding;
+    try {
+      binding = SchedulerBinding.instance;
+    } catch (_) {
+      binding = null;
+    }
+    if (binding == null) {
+      notifyListeners();
+      return;
+    }
+    switch (binding.schedulerPhase) {
+      case SchedulerPhase.idle:
+      case SchedulerPhase.transientCallbacks:
+      case SchedulerPhase.midFrameMicrotasks:
+      case SchedulerPhase.postFrameCallbacks:
+        notifyListeners();
+      case SchedulerPhase.persistentCallbacks:
+        if (_notifyPending) return;
+        _notifyPending = true;
+        binding.addPostFrameCallback((_) {
+          _notifyPending = false;
+          if (!_disposed) notifyListeners();
+        });
+    }
+  }
 
   /// Recorded calls, newest first. The returned list is unmodifiable and is
   /// reused until the set of calls changes.
@@ -43,15 +85,23 @@ class InspectorStore extends ChangeNotifier {
 
   /// Creates and records a call using a freshly assigned id, evicting the
   /// oldest call if the cap is exceeded, and notifies listeners.
+  ///
+  /// [build] must return an object carrying the supplied id, and the caller
+  /// must keep and mutate that exact instance for [update]/[addEvent]
+  /// (membership is identity-based). After [dispose] the call is returned but
+  /// not stored.
   InspectedCall begin(InspectedCall Function(int id) build) {
-    final call = build(_nextId++);
+    final id = _nextId++;
+    final call = build(id);
+    assert(call.id == id, 'build must return a call with the supplied id');
+    if (_disposed) return call;
     _calls.add(call);
     _live[call.id] = call;
     while (_calls.length > maxEntries) {
       _live.remove(_calls.removeFirst().id);
     }
     _snapshot = null;
-    notifyListeners();
+    _notify();
     return call;
   }
 
@@ -61,7 +111,7 @@ class InspectorStore extends ChangeNotifier {
   /// cleared.
   void update(InspectedCall call) {
     if (!_isLive(call)) return;
-    notifyListeners();
+    _notify();
   }
 
   /// Appends [e] to [call]'s events, dropping the oldest beyond
@@ -72,14 +122,15 @@ class InspectorStore extends ChangeNotifier {
     call.events.add(e);
     final excess = call.events.length - maxEventsPerCall;
     if (excess > 0) call.events.removeRange(0, excess);
-    notifyListeners();
+    _notify();
   }
 
   /// Removes all calls and notifies listeners.
   void clear() {
+    if (_disposed) return;
     _calls.clear();
     _live.clear();
     _snapshot = null;
-    notifyListeners();
+    _notify();
   }
 }

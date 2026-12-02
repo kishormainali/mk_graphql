@@ -36,6 +36,10 @@ class InspectedEvent {
 
 /// A recorded GraphQL operation and its outcome.
 ///
+/// Fields hold exactly what they are given, by reference: redaction and deep
+/// copying are the caller's responsibility before `begin`/`update`, and
+/// [document] is stored raw.
+///
 /// Request fields are immutable; response fields are filled in by the link as
 /// the call progresses. Mutations should go through `InspectorStore` so that
 /// listeners are notified.
@@ -74,7 +78,7 @@ class InspectedCall {
   /// Variables sent with the request.
   final Map<String, Object?> variables;
 
-  /// Request headers (possibly redacted).
+  /// Request headers, exactly as supplied.
   final Map<String, String> requestHeaders;
 
   /// When the request started.

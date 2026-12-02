@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gql/ast.dart';
 import 'package:mk_graphql_inspector/mk_graphql_inspector.dart';
@@ -101,5 +102,89 @@ void main() {
     expect(identical(store.calls, first), isTrue);
     store.begin((id) => _call(id));
     expect(store.calls, hasLength(2));
+  });
+
+  test('late calls after dispose do not throw or notify', () {
+    final store = InspectorStore();
+    final c = store.begin((id) => _call(id));
+    store.dispose();
+    late InspectedCall late0;
+    expect(() => late0 = store.begin((id) => _call(id)), returnsNormally);
+    expect(late0.id, isNot(c.id));
+    expect(() => store.update(c), returnsNormally);
+    expect(() => store.addEvent(c, _event(1)), returnsNormally);
+    expect(store.clear, returnsNormally);
+    expect(store.calls, isEmpty);
+  });
+
+  test('old snapshot is unchanged after later begin/clear', () {
+    final store = InspectorStore();
+    store.begin((id) => _call(id));
+    final snap = store.calls;
+    store.begin((id) => _call(id));
+    expect(snap, hasLength(1));
+    store.clear();
+    expect(snap, hasLength(1));
+  });
+
+  test('update with a different object sharing a live id is ignored', () {
+    final store = InspectorStore();
+    final live = store.begin((id) => _call(id));
+    var n = 0;
+    store.addListener(() => n++);
+    final impostor = _call(live.id);
+    store.update(impostor);
+    store.addEvent(impostor, _event(1));
+    expect(n, 0);
+    expect(impostor.events, isEmpty);
+  });
+
+  test('begin that evicts notifies exactly once', () {
+    final store = InspectorStore(maxEntries: 1);
+    store.begin((id) => _call(id));
+    var n = 0;
+    store.addListener(() => n++);
+    store.begin((id) => _call(id));
+    expect(n, 1);
+  });
+
+  testWidgets('begin during build defers notification until after frame', (
+    tester,
+  ) async {
+    final store = InspectorStore();
+    var builds = 0;
+    var started = false;
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Column(
+          children: [
+            ListenableBuilder(
+              listenable: store,
+              builder: (_, _) {
+                builds++;
+                return Text('${store.calls.length}');
+              },
+            ),
+            Builder(
+              builder: (_) {
+                if (!started) {
+                  started = true;
+                  final c = store.begin((id) => _call(id));
+                  store.update(c);
+                  store.update(c);
+                }
+                return const SizedBox();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    // One coalesced deferred notification triggers exactly one rebuild.
+    await tester.pump();
+    expect(builds, 2);
+    expect(find.text('1'), findsOneWidget);
   });
 }

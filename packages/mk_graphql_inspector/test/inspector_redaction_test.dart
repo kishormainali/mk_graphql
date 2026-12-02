@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
@@ -332,4 +333,83 @@ void main() {
       }
     });
   });
+
+  group('node budget bounds iteration', () {
+    Iterable<int> forever() sync* {
+      var i = 0;
+      while (true) {
+        yield i++;
+      }
+    }
+
+    Iterable<Object?> nulls() sync* {
+      while (true) {
+        yield null;
+      }
+    }
+
+    test('finite iterable above budget is truncated with marker', () {
+      final out = r.json(Iterable<int>.generate(10000000)) as List;
+      expect(out.length, lessThanOrEqualTo(InspectorRedaction.maxNodes + 1));
+      expect(out.last, '<size limit exceeded>');
+    });
+
+    test('unbounded iterable terminates', () {
+      final out = r.json(forever()) as List;
+      expect(out.last, '<size limit exceeded>');
+    });
+
+    test('unbounded iterable of nulls terminates', () {
+      final out = r.json(nulls()) as List;
+      expect(out.last, '<size limit exceeded>');
+    });
+
+    test('map with unbounded lazy entries terminates', () {
+      final out = r.json(_InfiniteMap()) as Map;
+      expect(out['<truncated>'], '<size limit exceeded>');
+    });
+
+    test('budget is shared across the whole call', () {
+      final medium = [
+        for (var i = 0; i < 1000; i++) List<int>.generate(1000, (j) => j),
+      ];
+      final out = r.json(medium) as List;
+      var total = 0;
+      for (final l in out) {
+        if (l is List) total += l.length;
+      }
+      expect(total, lessThanOrEqualTo(InspectorRedaction.maxNodes + 1000));
+    });
+
+    test('payload below budget is copied completely and unchanged', () {
+      final payload = {
+        'list': List<int>.generate(1000, (i) => i),
+        'nested': [
+          for (var i = 0; i < 100; i++) {'id': i, 'name': 'n$i', 'n': null},
+        ],
+      };
+      expect(r.json(payload), payload);
+    });
+  });
+}
+
+class _InfiniteMap extends MapBase<String, Object?> {
+  @override
+  Iterable<MapEntry<String, Object?>> get entries sync* {
+    var i = 0;
+    while (true) {
+      yield MapEntry('k${i++}', i);
+    }
+  }
+
+  @override
+  Object? operator [](Object? key) => null;
+  @override
+  void operator []=(String key, Object? value) {}
+  @override
+  void clear() {}
+  @override
+  Iterable<String> get keys => const [];
+  @override
+  Object? remove(Object? key) => null;
 }

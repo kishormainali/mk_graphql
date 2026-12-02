@@ -72,6 +72,8 @@ class InspectorRedaction {
     };
   }
 
+  static const String _sizeLimit = '<size limit exceeded>';
+
   /// Maximum number of values visited by one [json] call.
   static const int maxNodes = 50000;
 
@@ -86,8 +88,8 @@ class InspectorRedaction {
   Object? json(Object? value) => _copy(value, 0, _Walk());
 
   Object? _copy(Object? v, int depth, _Walk w) {
+    if (++w.nodes > maxNodes) return _sizeLimit;
     if (v == null) return v;
-    if (++w.nodes > maxNodes) return '<size limit exceeded>';
     if (v is bool || v is String) return v;
     if (v is num) return v is double && !v.isFinite ? v.toString() : v;
     if (depth >= maxDepth) return '<max depth exceeded>';
@@ -102,7 +104,17 @@ class InspectorRedaction {
             return _copyPairs(v.entries, depth, w);
           }
           if (v is MapEntry) return _copyPairs([v], depth, w);
-          return [for (final x in v as Iterable) _copy(x, depth + 1, w)];
+          final list = <Object?>[];
+          final it = (v as Iterable).iterator;
+          while (true) {
+            if (w.nodes > maxNodes) {
+              list.add(_sizeLimit);
+              break;
+            }
+            if (!it.moveNext()) break;
+            list.add(_copy(it.current, depth + 1, w));
+          }
+          return list;
         } finally {
           w.path.remove(v);
         }
@@ -119,7 +131,14 @@ class InspectorRedaction {
     _Walk w,
   ) {
     final out = <String, Object?>{};
-    for (final e in entries) {
+    final it = entries.iterator;
+    while (true) {
+      if (w.nodes > maxNodes) {
+        out['<truncated>'] = _sizeLimit;
+        break;
+      }
+      if (!it.moveNext()) break;
+      final e = it.current;
       final key = e.key.toString();
       final val = e.value;
       out[key] = (val != null && _sensitiveKey(key))

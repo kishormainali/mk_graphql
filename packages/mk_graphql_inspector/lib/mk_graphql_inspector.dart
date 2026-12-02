@@ -2,3 +2,6 @@
 ///
 /// Under development: the public API is added in later releases.
 library;
+
+export 'src/model/inspected_call.dart';
+export 'src/store/inspector_store.dart';

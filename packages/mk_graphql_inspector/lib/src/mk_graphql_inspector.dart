@@ -1,9 +1,15 @@
+// The Flutter SDK still ships Material; the replacement package is not an SDK
+// dependency, so the deprecation is acknowledged here.
+// ignore_for_file: deprecated_member_use
+
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:gql_link/gql_link.dart';
 
 import 'link/inspector_link.dart';
 import 'redaction/inspector_redaction.dart';
 import 'store/inspector_store.dart';
+import 'ui/inspector_list_page.dart';
 
 /// Feature-flag driven entry point of the traffic inspector.
 ///
@@ -37,16 +43,17 @@ class MkGraphQLInspector {
   /// calls are discarded. [maxEntries] must be greater than zero.
   MkGraphQLInspector({
     ValueListenable<bool>? enabled,
-    InspectorRedaction redaction = const InspectorRedaction(),
+    this.redaction = const InspectorRedaction(),
     int maxEntries = 500,
     bool clearOnDisable = true,
+    this.endpoint,
   }) : _flag = enabled,
        _clearOnDisable = clearOnDisable,
        store = InspectorStore(maxEntries: maxEntries) {
     link = InspectorLink(
       store: store,
       isEnabled: () => isEnabled,
-      redaction: redaction,
+      redaction: this.redaction,
     );
     _wasEnabled = isEnabled;
     _flag?.addListener(_onFlagChanged);
@@ -56,6 +63,13 @@ class MkGraphQLInspector {
   final bool _clearOnDisable;
   bool _disposed = false;
   bool _wasEnabled = false;
+
+  /// The GraphQL endpoint URL, used only by the "Copy cURL" action of the
+  /// inspector UI. When null a placeholder URL is used.
+  final String? endpoint;
+
+  /// The redaction rules applied to recorded traffic.
+  final InspectorRedaction redaction;
 
   /// Where captured calls are kept.
   final InspectorStore store;
@@ -89,6 +103,18 @@ class MkGraphQLInspector {
     } catch (_) {
       // A misbehaving flag must never break the app.
     }
+  }
+
+  /// Pushes the inspector's list page on the navigator of [context].
+  ///
+  /// Does nothing while the inspector is disabled or after [dispose].
+  void open(BuildContext context, {bool rootNavigator = true}) {
+    if (!isEnabled) return;
+    Navigator.of(context, rootNavigator: rootNavigator).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => InspectorListPage(inspector: this),
+      ),
+    );
   }
 
   /// Stops listening to the flag and releases the store. The link keeps

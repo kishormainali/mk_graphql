@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show internal;
+
 import '../model/inspected_call.dart';
 import '../redaction/inspector_redaction.dart';
 
@@ -33,6 +35,10 @@ String _encode(Object? v, {String? indent}) {
   Object? toEncodable(Object? o) => o.toString();
   return JsonEncoder.withIndent(indent, toEncodable).convert(_safe(v));
 }
+
+/// Pretty-prints [v] as 2-space JSON. Never throws. For the inspector UI.
+@internal
+String prettyJson(Object? v) => _encode(v, indent: '  ');
 
 /// Formats [call] as a `curl` command.
 ///

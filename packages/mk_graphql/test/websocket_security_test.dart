@@ -392,6 +392,9 @@ void main() {
       }
       expect(errors, isNotEmpty);
       expect(upgrades, 0);
+      // Released on the error itself, not only at dispose, because
+      // autoReconnect: false leaves nothing else to do it.
+      expect(await allClosed(), isTrue);
       await s.cancel();
       await link.dispose();
       expect(await allClosed(), isTrue);

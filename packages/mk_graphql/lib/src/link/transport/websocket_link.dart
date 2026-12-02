@@ -563,6 +563,9 @@ class WebSocketLink extends Link implements ConnectionStatusSource {
       }
     }
     _stopTimers();
+    // Idempotent with the release in connect/_onDone/dispose; frees the
+    // per-connect client even when autoReconnect is false.
+    _release();
     _scheduleReconnect(error);
   }
 

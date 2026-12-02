@@ -7,11 +7,13 @@ on:
     branches: ['**']
     paths:
       - 'packages/mk_graphql_inspector/**'
+      - 'packages/mk_graphql/**'
       - 'pubspec.yaml'
       - '.github/workflows/ci-mk_graphql_inspector.yml'
   pull_request:
     paths:
       - 'packages/mk_graphql_inspector/**'
+      - 'packages/mk_graphql/**'
       - 'pubspec.yaml'
       - '.github/workflows/ci-mk_graphql_inspector.yml'
 

@@ -105,8 +105,10 @@ void main() {
       late HttpServer server;
       late String serverFingerprint;
       late Uri url;
+      var handled = 0;
 
       setUp(() async {
+        handled = 0;
         final cert = File('test/fixtures/localhost_cert.pem');
         final key = File('test/fixtures/localhost_key.pem');
         final b64 = cert
@@ -125,6 +127,7 @@ void main() {
           ctx,
         );
         server.listen((req) {
+          handled++;
           req.response
             ..write('ok')
             ..close();
@@ -136,6 +139,7 @@ void main() {
 
       Dio buildDio(SslPinning pin) {
         final dio = Dio();
+        // The default adapter trusts the fixture cert via a normal chain.
         dio.httpClientAdapter = IOHttpClientAdapter(
           createHttpClient: () {
             final ctx = SecurityContext(withTrustedRoots: false)
@@ -153,14 +157,15 @@ void main() {
         );
         final res = await dio.getUri<String>(url);
         expect(res.data, 'ok');
+        expect(handled, 1);
       });
 
       test(
-        'wrong fingerprint is rejected although the chain is valid',
+        'wrong fingerprint is rejected in the handshake, before any request',
         () async {
           final dio = buildDio(SslPinning(sha256Fingerprints: {'00' * 32}));
           await expectLater(
-            dio.getUri<String>(url),
+            dio.postUri<String>(url, data: 'secret'),
             throwsA(
               isA<DioException>().having(
                 (e) => e.type,
@@ -169,15 +174,49 @@ void main() {
               ),
             ),
           );
+          expect(handled, 0);
         },
       );
 
-      test('disabled pinning completes with wrong fingerprint', () async {
+      test('pinned host does not fall back to normal trust', () async {
+        // Wrong pin, but the default adapter would trust this cert.
+        final pin = SslPinning(sha256Fingerprints: {'00' * 32});
+        final dio = buildDio(pin);
+        final adapter = dio.httpClientAdapter as PinnedHttpClientAdapter;
+        expect(adapter.defaultAdapter, isA<IOHttpClientAdapter>());
+        expect(adapter.pinnedAdapter, isA<IOHttpClientAdapter>());
+        await expectLater(
+          dio.getUri<String>(url),
+          throwsA(isA<DioException>()),
+        );
+        expect(handled, 0);
+      });
+
+      test('disabled pinning uses the default adapter', () async {
         final dio = buildDio(
           SslPinning(sha256Fingerprints: {'00' * 32}, enabled: () => false),
         );
         final res = await dio.getUri<String>(url);
         expect(res.data, 'ok');
+        expect(handled, 1);
+      });
+
+      test('host outside allowedHosts uses the default adapter', () async {
+        final dio = buildDio(
+          SslPinning(
+            sha256Fingerprints: {'00' * 32},
+            allowedHosts: {'api.test'},
+          ),
+        );
+        final res = await dio.getUri<String>(url);
+        expect(res.data, 'ok');
+        expect(handled, 1);
+      });
+
+      test('applyTo twice throws StateError', () {
+        final pin = SslPinning(sha256Fingerprints: {'00' * 32});
+        final dio = buildDio(pin);
+        expect(() => pin.applyTo(dio), throwsA(isA<StateError>()));
       });
     });
   });

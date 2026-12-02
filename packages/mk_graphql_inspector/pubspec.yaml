@@ -1,0 +1,32 @@
+name: mk_graphql_inspector
+description: In-app GraphQL traffic inspector for mk_graphql (Alice/Chucker-style), switchable at runtime by feature flags.
+version: 0.1.0
+
+homepage: https://github.com/kishormainali/mk_graphql
+repository: https://github.com/kishormainali/mk_graphql/tree/main/packages/mk_graphql_inspector
+issue_tracker: https://github.com/kishormainali/mk_graphql/issues
+
+topics:
+  - graphql
+  - flutter
+  - debugging
+  - inspector
+
+resolution: workspace
+
+environment:
+  sdk: '>=3.11.0 <4.0.0'
+  flutter: '>=3.47.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  mk_graphql: ^1.7.0
+  gql: ^1.0.1
+  gql_exec: ^1.0.0+1
+  gql_link: ^1.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  lints: ^6.1.0

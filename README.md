@@ -9,6 +9,7 @@ A modern, streamlined, high-performance GraphQL ecosystem for Dart & Flutter.
 `mk_graphql` provides a complete GraphQL toolchain:
 - **`mk_graphql`**: Lightweight runtime client with normalized caching, composable links (HTTP, SSE, WebSockets, Uploads, Auth), robust error handling (with field-level validation errors), refetch, and automatic pagination.
 - **`mk_graphql_generator`**: Blazing-fast `build_runner` code generator producing immutable Freezed models, typed operation requests, and convenient client extension methods with automatic partial model naming (`{Type}PartialModel`), reserved keyword mapping (`g{Keyword}`), and schema-driven type resolution.
+- **`mk_graphql_inspector`** (in development, unpublished): In-app GraphQL traffic inspector (Alice/Chucker-style) that can be switched at runtime by feature flags.
 
 ---
 
@@ -18,6 +19,7 @@ A modern, streamlined, high-performance GraphQL ecosystem for Dart & Flutter.
 |---|---|---|
 | [`mk_graphql`](packages/mk_graphql) | [![pub](https://img.shields.io/pub/v/mk_graphql.svg)](https://pub.dev/packages/mk_graphql) | Runtime GraphQL client, links, cache, and pagination. |
 | [`mk_graphql_generator`](packages/mk_graphql_generator) | [![pub](https://img.shields.io/pub/v/mk_graphql_generator.svg)](https://pub.dev/packages/mk_graphql_generator) | Codegen builder for Freezed models, requests, and client extensions. |
+| [`mk_graphql_inspector`](packages/mk_graphql_inspector) | In development (0.1.0, not yet published) | In-app GraphQL traffic inspector (Alice/Chucker-style), switchable at runtime by feature flags. |
 
 ---
 

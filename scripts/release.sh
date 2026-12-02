@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 #
-# Tag (and optionally push) a release for one or both packages in this
+# Tag (and optionally push) a release for one or more packages in this
 # monorepo. Version numbers are read from each package's own pubspec.yaml —
 # bump that (and its CHANGELOG.md) first, commit, then run this script.
 #
 # Usage:
-#   scripts/release.sh <mk_graphql|mk_graphql_generator|all> [--push] [--remote <name>]
+#   scripts/release.sh <mk_graphql|mk_graphql_generator|mk_graphql_inspector|all> [--push] [--remote <name>]
 #
 # Examples:
 #   scripts/release.sh mk_graphql              # create the tag locally only
@@ -35,7 +35,7 @@ usage() {
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    mk_graphql|mk_graphql_generator|all)
+    mk_graphql|mk_graphql_generator|mk_graphql_inspector|all)
       TARGET="$1"
       shift
       ;;
@@ -126,8 +126,12 @@ case "$TARGET" in
   mk_graphql_generator)
     tag_package mk_graphql_generator
     ;;
+  mk_graphql_inspector)
+    tag_package mk_graphql_inspector
+    ;;
   all)
     tag_package mk_graphql
     tag_package mk_graphql_generator
+    tag_package mk_graphql_inspector
     ;;
 esac

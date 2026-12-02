@@ -126,11 +126,62 @@ void main() {
       GraphQLClient(
         url: 'https://api.test/graphql',
         dio: dio,
-        sslPinning: pinning(allowedHosts: {'only.test'}),
+        wsUrl: 'wss://ws.test/graphql',
+        sslPinning: pinning(allowedHosts: {'ws.test', 'only.test'}),
       );
       final p = applied(dio);
       expect(p.accepts(derCertificate: otherDer, host: 'only.test'), isFalse);
+      expect(p.accepts(derCertificate: otherDer, host: 'ws.test'), isFalse);
+      // Partial overlap is legal: api.test is simply not pinned.
       expect(p.accepts(derCertificate: otherDer, host: 'api.test'), isTrue);
+    });
+
+    group('explicit allowedHosts matching no endpoint host', () {
+      GraphQLClient build(Set<String> hosts, {Dio? dio}) => GraphQLClient(
+        url: 'https://api.test/graphql',
+        wsUrl: 'wss://ws.test/graphql',
+        dio: dio,
+        sslPinning: pinning(allowedHosts: hosts),
+      );
+
+      test('typo throws ArgumentError naming both sides', () {
+        final dio = Dio();
+        final adapter = dio.httpClientAdapter;
+        expect(
+          () => build({'api.tset'}, dio: dio),
+          throwsA(
+            isA<ArgumentError>().having(
+              (e) => e.toString(),
+              'message',
+              allOf(contains('api.tset'), contains('api.test')),
+            ),
+          ),
+        );
+        // Validated before the supplied Dio is mutated.
+        expect(identical(dio.httpClientAdapter, adapter), isTrue);
+      });
+
+      test('host with port throws', () {
+        expect(() => build({'api.test:443'}), throwsArgumentError);
+      });
+
+      test('normalization (case, trailing dot) still matches', () {
+        expect(() => build({' API.Test. '}), returnsNormally);
+      });
+
+      test('partial overlap is allowed', () {
+        expect(() => build({'api.test', 'unrelated.test'}), returnsNormally);
+      });
+
+      test('create throws too', () async {
+        await expectLater(
+          GraphQLClient.create(
+            url: 'https://api.test/graphql',
+            sslPinning: pinning(allowedHosts: {'nope.test'}),
+          ),
+          throwsArgumentError,
+        );
+      });
     });
 
     test('derivation keeps enabled switch and fingerprints', () {

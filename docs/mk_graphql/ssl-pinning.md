@@ -34,7 +34,7 @@ The output looks like `sha256 Fingerprint=AB:CD:...`. Pass the hex part. Case an
 
 ## Scope: which hosts
 
-`allowedHosts` limits pinning to some hosts. When omitted, the client pins the hosts of `url`, `wsUrl` and `sseUrl`, so third-party hosts (for example a file CDN you reach through the same `Dio`) are left alone.
+`allowedHosts` limits pinning to some hosts. When omitted, the client pins the hosts of `url`, `wsUrl` and `sseUrl`, so third-party hosts (for example a file CDN you reach through the same `Dio`) are left alone. When you set `allowedHosts` explicitly it must contain at least one host of `url`, `wsUrl` or `sseUrl` (bare host names, no scheme, port or path; case and trailing dots are ignored), otherwise `GraphQLClient` throws `ArgumentError`. A typo or an `api.example.com:443` entry would otherwise leave an app that looks pinned but is not. Pinning only some of the endpoint hosts is allowed.
 
 ```dart
 SslPinning(

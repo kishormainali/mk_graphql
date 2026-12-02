@@ -307,7 +307,9 @@ class GraphQLClient {
     /// throws [StateError] if it is already pinned or has no IO adapter.
     /// When the policy's `allowedHosts` is `null`, only the hosts of [url],
     /// [wsUrl] and [sseUrl] are pinned; otherwise `allowedHosts` is used as
-    /// given. WebSocket connections are pinned at handshake time, per connect,
+    /// given, and it must contain at least one of those hosts (bare names,
+    /// no port) or an [ArgumentError] is thrown, since nothing would be
+    /// pinned. WebSocket connections are pinned at handshake time, per connect,
     /// when enabled and the host is in scope; a [subscriptionLink] you supply
     /// yourself is not touched. A cleartext (`http://` / `ws://`) URL for a
     /// pinned host fails closed instead of connecting unpinned. Pinning
@@ -341,9 +343,25 @@ class GraphQLClient {
     final dioInstance = dio ?? Dio();
 
     // Order matters: pin first, then proxy, so both routes are proxied.
-    final effectivePinning = sslPinning == null || !sslPinning.pinsAllHosts
-        ? sslPinning
-        : sslPinning.withAllowedHosts(_endpointHosts([url, wsUrl, sseUrl]));
+    SslPinning? effectivePinning = sslPinning;
+    if (sslPinning != null) {
+      final endpointHosts = _endpointHosts([url, wsUrl, sseUrl]);
+      if (sslPinning.pinsAllHosts) {
+        effectivePinning = sslPinning.withAllowedHosts(endpointHosts);
+      } else if (!endpointHosts.any(sslPinning.pinsHost)) {
+        // An explicit scope that matches no endpoint would leave an app that
+        // looks pinned but is not (typo, or `host:port`).
+        final configured = sslPinning.allowedHostsOrNull!.toList()..sort();
+        final endpoints = endpointHosts.toList()..sort();
+        throw ArgumentError.value(
+          configured.join(', '),
+          'sslPinning.allowedHosts',
+          'matches none of the endpoint hosts ($endpoints), so nothing '
+              'would be pinned. Use bare host names without scheme, port or '
+              'path, or omit allowedHosts to pin the endpoint hosts.',
+        );
+      }
+    }
     effectivePinning?.applyTo(dioInstance);
     debugProxy?.applyTo(dioInstance);
 

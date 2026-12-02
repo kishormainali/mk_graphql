@@ -75,6 +75,11 @@ class SslPinning {
   final bool Function()? _enabled;
   final Set<String>? _allowedHosts;
 
+  /// The normalized explicit `allowedHosts`, or `null` when every host is
+  /// pinned.
+  @internal
+  Set<String>? get allowedHostsOrNull => _allowedHosts;
+
   /// Whether this policy has no `allowedHosts` and so pins every host.
   @internal
   bool get pinsAllHosts => _allowedHosts == null;

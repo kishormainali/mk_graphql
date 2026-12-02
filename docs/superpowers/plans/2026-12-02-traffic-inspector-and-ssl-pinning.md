@@ -108,7 +108,7 @@
 - [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** **Step 4: Run** → PASS.
 - [ ] **Step 5: Commit** `feat(security): add DebugProxy`.
 
-### Task 4: Wire into `GraphQLClient` + `resetConnections()`
+### Task 4: Wire `sslPinning` / `debugProxy` into `GraphQLClient`
 
 **Files:**
 - Modify: `packages/mk_graphql/lib/src/client/client.dart` (factory, `create`, `GraphQLClient._`, near `dispose` ~1347)
@@ -116,13 +116,14 @@
 
 **Interfaces:**
 - Consumes: `SslPinning.applyTo`, `DebugProxy.applyTo`.
-- Produces: parameters `SslPinning? sslPinning`, `DebugProxy? debugProxy` on factory and `create`; `void resetConnections()` (closes the Dio adapter with `force: true` so the next request makes a fresh handshake; no-op for `fromLink` clients).
+- Produces: parameters `SslPinning? sslPinning`, `DebugProxy? debugProxy` on factory and `create`.
+  **Ruling:** `resetConnections()` is dropped — Dio's `IOHttpClientAdapter.close()` marks the adapter closed and later fetches throw, and it is unnecessary: pin routing and `findProxy` are both evaluated per request. Order of application: `sslPinning.applyTo` FIRST, then `debugProxy.applyTo`. Applying mutates the supplied Dio's adapter; document that. Passing a Dio already pinned throws StateError (Task 2 behavior).
 
-- [ ] **Step 1: Write failing tests**: `sslPinning is applied to the supplied Dio` (`dio.httpClientAdapter is PinnedHttpClientAdapter`); `debugProxy is applied`; `both can be applied together`; `client created without either leaves the Dio adapter untouched`; `sslPinning with allowedHosts null pins only the hosts of url/wsUrl/sseUrl` (verify through `accepts` on an unrelated host); `resetConnections closes the adapter` (spy adapter records `close(force: true)`); `resetConnections is a no-op on fromLink clients`.
+- [ ] **Step 1: Write failing tests**: `sslPinning is applied to the supplied Dio` (`dio.httpClientAdapter is PinnedHttpClientAdapter`); `debugProxy is applied`; `both can be applied together`; `client created without either leaves the Dio adapter untouched`; `sslPinning with allowedHosts null pins only the hosts of url/wsUrl/sseUrl` (verify through `accepts` on an unrelated host).
 - [ ] **Step 2: Run** → FAIL.
-- [ ] **Step 3: Implement.** Apply to the single resolved `dioInstance` before `_buildPipeline`. When `sslPinning.allowedHosts == null`, the client passes a derived copy limited to the hosts of `url`/`wsUrl`/`sseUrl`. Platform check: first `grep -rn "dart:io" packages/mk_graphql/lib`; if core already imports it unconditionally, import `package:dio/io.dart` directly, otherwise add a conditional import (`io` / stub that throws `UnsupportedError` when pinning or proxy is configured).
+- [ ] **Step 3: Implement.** Apply to the single resolved `dioInstance` before `_buildPipeline`. When `sslPinning.allowedHosts == null`, the client passes a derived copy limited to the hosts of `url`/`wsUrl`/`sseUrl`. Platform check: first `grep -rn "dart:io" packages/mk_graphql/lib`; Task 2 already imports `dart:io`/`dio/io.dart` unconditionally. Ruling: no conditional import; when `kIsWeb` and `sslPinning`/`debugProxy` is configured, throw `UnsupportedError` with a clear message (test via an overridable `@visibleForTesting` web flag).
 - [ ] **Step 4: Run** new tests + full suite → PASS.
-- [ ] **Step 5: Commit** `feat(client): sslPinning, debugProxy and resetConnections`.
+- [ ] **Step 5: Commit** `feat(client): sslPinning and debugProxy options`.
 
 ### Task 5: WebSocket pinning/proxy feasibility spike (time-boxed)
 
@@ -141,7 +142,7 @@
 - Modify: `docs/mk_graphql/links.md` (replace "Customizing beyond the constructor"), `packages/mk_graphql/CHANGELOG.md`, `packages/mk_graphql/pubspec.yaml` (`version: 1.7.0`), `README.md` install snippet (`mk_graphql: ^1.7.0`), `docs/README.md` index
 - Create: `docs/mk_graphql/ssl-pinning.md`, `docs/mk_graphql/debug-proxy.md`
 
-- [ ] **Step 1:** Write docs: interceptor placement + example; pinning (getting fingerprint with `openssl x509 -fingerprint -sha256`, runtime flag, `resetConnections`, WebSocket status from Task 5, pinned-vs-proxy conflict and shared-flag example); debug proxy (HTTP Toolkit host/port, `10.0.2.2` for the Android emulator, CA trust, release-mode guard).
+- [ ] **Step 1:** Write docs: interceptor placement + example; pinning (getting fingerprint with `openssl x509 -fingerprint -sha256`, runtime flag, WebSocket status from Task 5, pinned-vs-proxy conflict and shared-flag example); debug proxy (HTTP Toolkit host/port, `10.0.2.2` for the Android emulator, CA trust, release-mode guard).
 - [ ] **Step 2:** `dart format --set-exit-if-changed .`, `flutter analyze`, `flutter test` in `packages/mk_graphql` → clean.
 - [ ] **Step 3: Commit** `docs: interceptors, ssl pinning, debug proxy; bump to 1.7.0`.
 

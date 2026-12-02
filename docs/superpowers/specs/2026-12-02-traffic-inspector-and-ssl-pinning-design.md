@@ -85,9 +85,8 @@ GraphQLClient(
   (or the platform is web) and pinning is configured, construction throws
   `StateError`/asserts rather than silently not pinning. Also exposed as
   `SslPinning.applyTo(Dio)` for apps that wire their own Dio.
-- The toggle is evaluated per request (routing), so it takes effect immediately for pinning; pooled
-  connections already established stay open. `GraphQLClient.resetConnections()` (closes the adapter with
-  `force: true`) lets an app apply a flag change immediately.
+- The toggle is evaluated per request (routing), so it takes effect immediately for pinning.
+  (`resetConnections()` was dropped: Dio's adapter cannot be reused after `close()`, and it is not needed.)
 - Empty fingerprint set with pinning enabled throws (would reject everything).
 - **WebSocket caveat (builder to verify, user to confirm):** `WebSocketLink` doesn't go
   through Dio, and `HttpClient.badCertificateCallback` only fires for already-invalid
@@ -113,7 +112,7 @@ GraphQLClient(
   `IOHttpClientAdapter` (`PROXY host:port` when `enabled()`, else `DIRECT`). Covers HTTP,
   SSE and token-refresh traffic. Same adapter rules as pinning: non-IO adapter/web throws
   when configured; also `DebugProxy.applyTo(Dio)`.
-- Takes effect on new connections; `resetConnections()` applies a change immediately.
+- `findProxy` is evaluated per request, so a flag change applies to the next request.
 - The proxy re-signs TLS, so the device must trust the tool's CA (user's setup) and SSL
   pinning must be off while the proxy is on. Constructing a client with both enabled at
   runtime is allowed, but the docs state the conflict and show sharing one flag.
@@ -177,7 +176,7 @@ transport doesn't surface (e.g., response headers for some links) are shown as
 - New `packages/mk_graphql_inspector` with its own `ci-` and `publish-` workflows
   copied from the existing per-package ones; root `pubspec.yaml` workspace entry;
   root README package table.
-- `mk_graphql` → 1.7.0 (CHANGELOG: `interceptors`, `sslPinning`, `resetConnections`);
+- `mk_graphql` → 1.7.0 (CHANGELOG: `interceptors`, `sslPinning`, `debugProxy`);
   `mk_graphql_inspector` → 0.1.0.
 - Docs: `docs/mk_graphql/links.md` (interceptors), new `docs/mk_graphql/ssl-pinning.md`,
   new `docs/mk_graphql_inspector/` (getting started, feature flags, redaction).
@@ -187,7 +186,7 @@ transport doesn't surface (e.g., response headers for some links) are shown as
 
 - Core: pipeline order with `interceptors`; pinning accept/reject/disabled/allowedHosts via
   an in-process TLS server with a self-signed cert; fail-loud cases (non-IO adapter, empty set);
-  `enabled()` flipping between requests; `resetConnections`.
+  `enabled()` flipping between requests.
 - Inspector: store ring-buffer cap; link records success/GraphQL error/transport error/
   subscription events; disabled fast path leaves store empty and requests untouched;
   flag flip on/off clears store; redaction of headers and variables; widget tests for list

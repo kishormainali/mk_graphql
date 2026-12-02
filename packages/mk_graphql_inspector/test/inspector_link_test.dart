@@ -241,7 +241,7 @@ void main() {
     }
   });
 
-  test('cancelling mid-stream marks the call cancelled', () async {
+  test('cancelling mid-stream after events keeps accumulated status', () async {
     final ctrl = StreamController<Response>();
     final sub = run(
       _req('subscription S { t }'),
@@ -251,7 +251,8 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     await sub.cancel();
     final c = store.calls.single;
-    expect(c.status, InspectedStatus.cancelled);
+    // Events were received: cancel keeps the accumulated ok status.
+    expect(c.status, InspectedStatus.ok);
     expect(c.events, hasLength(1));
   });
 
@@ -260,31 +261,239 @@ void main() {
     expect(store.calls.single.status, InspectedStatus.cancelled);
   });
 
-  test('secrets never appear in the stored call', () async {
+  void collect(Object? v, List<String> out) {
+    if (v is String) {
+      out.add(v);
+    } else if (v is Map) {
+      for (final e in v.entries) {
+        collect(e.key, out);
+        collect(e.value, out);
+      }
+    } else if (v is Iterable) {
+      for (final e in v) {
+        collect(e, out);
+      }
+    } else if (v != null) {
+      out.add(v.toString());
+    }
+  }
+
+  List<String> allStrings(InspectedCall c) {
+    final out = <String>[];
+    collect(c.operationName, out);
+    collect(c.document, out);
+    collect(c.variables, out);
+    collect(c.requestHeaders, out);
+    collect(c.responseData, out);
+    collect(c.errors, out);
+    collect(c.transportError, out);
+    for (final e in c.events) {
+      collect(e.data, out);
+      collect(e.errors, out);
+    }
+    return out;
+  }
+
+  test('secrets never appear in any stored string', () async {
+    final secrets = ['hunter2', 'hunter3', 'topsecret', 'abc123', 'evt-pw'];
     final r = _req(
       'mutation Login { login(password: "hunter2", user: "u") { id } }',
       variables: {'password': 'hunter3', 'user': 'u'},
       headers: {'Authorization': 'Bearer topsecret'},
     );
+    // query-style response with secrets in data and errors
     await run(
       r,
       (_) => Stream.value(
-        _resp({
-          'login': {'id': '1'},
-        }),
+        _resp(
+          {
+            'login': {'id': '1', 'token': 'abc123'},
+          },
+          errors: const [
+            GraphQLError(
+              message: 'Invalid Bearer abc123 given',
+              extensions: {'token': 'abc123'},
+            ),
+          ],
+        ),
       ),
     ).toList();
-    final c = store.calls.single;
-    final all = [
-      c.document,
-      c.variables.toString(),
-      c.requestHeaders.toString(),
-      c.responseData.toString(),
-      c.errors.toString(),
-      '${c.transportError}',
-    ].join('\n');
-    for (final s in ['hunter2', 'hunter3', 'topsecret']) {
-      expect(all, isNot(contains(s)));
+    // subscription event + transport error text
+    await run(
+      _req('subscription S { t }'),
+      (_) => Stream.fromIterable([
+        _resp({'password': 'evt-pw'}),
+      ]),
+    ).toList();
+    final ex = StateError(
+      'at wss://h/g?token=abc123 Authorization: Bearer abc123',
+    );
+    await run(
+      _req('query Q { a }'),
+      (_) => Stream.error(ex),
+    ).toList().catchError((Object _) => <Response>[]);
+    expect(store.calls, hasLength(3));
+    for (final c in store.calls) {
+      for (final str in allStrings(c)) {
+        for (final sec in secrets) {
+          expect(str, isNot(contains(sec)), reason: 'in $str');
+        }
+      }
     }
+    expect(store.calls.first.transportError, contains('wss://h/g'));
+  });
+
+  test(
+    'error, data, done are forwarded in order without uncaught errors',
+    () async {
+      final uncaught = <Object>[];
+      final err = StateError('blip');
+      final st = StackTrace.fromString('custom-trace');
+      final ctrl = StreamController<Response>();
+      final events = <Object>[];
+      await runZonedGuarded(() async {
+        final done = Completer<void>();
+        run(_req('subscription S { t }'), (_) => ctrl.stream).listen(
+          (r) => events.add(r.data!),
+          onError: (Object e, StackTrace s) {
+            events.add(e);
+            expect(s.toString(), 'custom-trace');
+          },
+          onDone: done.complete,
+        );
+        ctrl.add(_resp({'t': 1}));
+        ctrl.addError(err, st);
+        await Future<void>.delayed(Duration.zero);
+        expect(store.calls.single.status, InspectedStatus.transportError);
+        ctrl.add(_resp({'t': 2}));
+        await ctrl.close();
+        await done.future;
+      }, (e, _) => uncaught.add(e));
+      expect(uncaught, isEmpty);
+      expect(events, [
+        {'t': 1},
+        same(err),
+        {'t': 2},
+      ]);
+      final c = store.calls.single;
+      expect(c.events, hasLength(2));
+      // Recovered stream: completion makes it ok.
+      expect(c.status, InspectedStatus.ok);
+      expect(c.transportError, isNull);
+    },
+  );
+
+  test('transportError is sticky when the stream never recovers', () async {
+    final ctrl = StreamController<Response>();
+    final done = Completer<void>();
+    run(
+      _req('subscription S { t }'),
+      (_) => ctrl.stream,
+    ).listen((_) {}, onError: (Object _) {}, onDone: done.complete);
+    ctrl.addError(StateError('x'));
+    unawaited(ctrl.close());
+    await done.future;
+    expect(store.calls.single.status, InspectedStatus.transportError);
+  });
+
+  test('cancel after an error cancels the downstream subscription', () async {
+    var cancelled = false;
+    final ctrl = StreamController<Response>(onCancel: () => cancelled = true);
+    final sub = run(
+      _req('subscription S { t }'),
+      (_) => ctrl.stream,
+    ).listen((_) {}, onError: (Object _) {});
+    ctrl.addError(StateError('x'));
+    await Future<void>.delayed(Duration.zero);
+    await sub.cancel();
+    expect(cancelled, isTrue);
+    expect(store.calls.single.status, InspectedStatus.transportError);
+  });
+
+  test('cancel forwards onCancel; pause and resume are forwarded', () async {
+    var paused = 0, resumed = 0, cancelled = 0;
+    final ctrl = StreamController<Response>(
+      onPause: () => paused++,
+      onResume: () => resumed++,
+      onCancel: () => cancelled++,
+    );
+    final sub = run(
+      _req('subscription S { t }'),
+      (_) => ctrl.stream,
+    ).listen((_) {});
+    await Future<void>.delayed(Duration.zero);
+    sub.pause();
+    await Future<void>.delayed(Duration.zero);
+    sub.resume();
+    await Future<void>.delayed(Duration.zero);
+    await sub.cancel();
+    expect([paused, resumed, cancelled], [1, 1, 1]);
+  });
+
+  test('first works on the returned stream', () async {
+    final r = await run(
+      _req('query Q { a }'),
+      (_) => Stream.value(_resp({'a': 1})),
+    ).first;
+    expect(r.data, {'a': 1});
+    expect(store.calls.single.status, InspectedStatus.ok);
+  });
+
+  test('broadcast downstream gives a broadcast stream', () async {
+    final ctrl = StreamController<Response>.broadcast();
+    final out = run(_req('subscription S { t }'), (_) => ctrl.stream);
+    expect(out.isBroadcast, isTrue);
+    final a = <Object?>[], b = <Object?>[];
+    out.listen((r) => a.add(r.data));
+    out.listen((r) => b.add(r.data));
+    await Future<void>.delayed(Duration.zero);
+    ctrl.add(_resp({'t': 1}));
+    await Future<void>.delayed(Duration.zero);
+    expect(a, [
+      {'t': 1},
+    ]);
+    expect(b, a);
+    expect(store.calls, hasLength(1));
+  });
+
+  test('a synchronous throw from forward propagates synchronously', () {
+    expect(
+      () => run(_req('query Q { a }'), (_) => throw StateError('sync')),
+      throwsStateError,
+    );
+    expect(store.calls, isEmpty);
+  });
+
+  test('a response whose recording throws is not marked cancelled', () async {
+    final l = InspectorLink(
+      store: _ThrowingUpdateStore(),
+      isEnabled: () => true,
+    );
+    final s = _ThrowingUpdateStore();
+    final l2 = InspectorLink(store: s, isEnabled: () => true);
+    await l
+        .request(_req('query Q { a }'), (_) => Stream.value(_resp({'a': 1})))
+        .toList();
+    await l2
+        .request(_req('query Q { a }'), (_) => Stream.value(_resp({'a': 1})))
+        .toList();
+    // update throws, so the call keeps whatever the link set on it.
+    final c = s.calls.single;
+    expect(c.status, isNot(InspectedStatus.cancelled));
+  });
+
+  test('error message and transport text are scrubbed by the link', () async {
+    await run(
+      _req('query Q { a }'),
+      (_) => Stream.value(
+        _resp(
+          null,
+          errors: const [
+            GraphQLError(message: 'bad Bearer eyJhbGciOi.eyJzdWIi.sig'),
+          ],
+        ),
+      ),
+    ).toList();
+    expect(store.calls.single.errors.single['message'], isNot(contains('eyJ')));
   });
 }

@@ -14,6 +14,72 @@ class _Opaque {
 void main() {
   const r = InspectorRedaction();
 
+  group('text', () {
+    test('masks Bearer and Basic credentials', () {
+      final out = r.text('Authorization: Bearer abc.def GET x Basic dXNlcjpw');
+      expect(out, isNot(contains('abc.def')));
+      expect(out, isNot(contains('dXNlcjpw')));
+    });
+
+    test('masks url query token but keeps other params', () {
+      final out = r.text('wss://host/graphql?token=abc&page=2');
+      expect(out, isNot(contains('abc')));
+      expect(out, contains('page=2'));
+      expect(out, contains('token='));
+    });
+
+    test('strips url userinfo', () {
+      final out = r.text('failed https://user:pass@host.com/x?y=1');
+      expect(out, isNot(contains('user')));
+      expect(out, isNot(contains('pass')));
+      expect(out, contains('host.com/x?y=1'));
+    });
+
+    test('masks JWT-looking tokens', () {
+      final out = r.text(
+        'Invalid token eyJhbGciOiJI.eyJzdWIiOiIx.SflKxwRJ end',
+      );
+      expect(out, isNot(contains('eyJ')));
+      expect(out, contains('end'));
+    });
+
+    test('masks quoted json-ish pairs', () {
+      final out = r.text('{"password":"x y", "user":"bob", "api_key": z}');
+      expect(out, isNot(contains('x y')));
+      expect(out, isNot(contains(': z')));
+      expect(out, contains('bob'));
+      final esc = r.text(r'{\"password\":\"hush\"}');
+      expect(esc, isNot(contains('hush')));
+    });
+
+    test('masks key=value and key: value', () {
+      final out = r.text('password=abc; secret: def, x=1');
+      expect(out, isNot(contains('abc')));
+      expect(out, isNot(contains('def')));
+      expect(out, contains('x=1'));
+    });
+
+    test('truncates after scrubbing; secret at the cut never appears', () {
+      final input = '${'a' * 990} token=supersecretvalue tail';
+      final out = r.text(input);
+      expect(out, isNot(contains('supers')));
+      expect(out, endsWith(InspectorRedaction.truncationMarker));
+      expect(out.length, 1000 + InspectorRedaction.truncationMarker.length);
+      expect(r.text('short'), 'short');
+    });
+
+    test('is linear on adversarial input', () {
+      final sw = Stopwatch()..start();
+      r.text('a=' * 500000);
+      r.text(' ' * 1000000);
+      r.text('Bearer ${' ' * 1000000}');
+      r.text('"' * 500000);
+      r.text('eyJ${'a' * 1000000}');
+      r.text('a:' * 500000);
+      expect(sw.elapsed, lessThan(const Duration(seconds: 5)));
+    });
+  });
+
   group('headers', () {
     test('masks default names case-insensitively', () {
       final out = r.headers({

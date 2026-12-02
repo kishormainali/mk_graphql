@@ -18,6 +18,22 @@ import '../store/inspector_store.dart';
 ///
 /// [isEnabled] is evaluated once per request. When it returns false (or
 /// throws) the downstream stream is returned untouched.
+///
+/// Transparency notes: `forward` is called eagerly at request time (a
+/// synchronous throw propagates exactly as without the link) but the call is
+/// recorded, and `startedAt` set, when the returned stream is first
+/// listened to. Events take one extra microtask to pass through. A
+/// single-subscription downstream stays single-subscription; a broadcast
+/// one yields a broadcast stream.
+///
+/// Status rules: a query's latest response wins (ok / graphqlError). A
+/// transport error sets `transportError`; if the stream then recovers with
+/// a response, the status follows that response (for subscriptions back to
+/// pending, so completion makes it ok / graphqlError), otherwise
+/// `transportError` sticks. When the stream completes or is cancelled and
+/// the status is still pending, it becomes ok / graphqlError if any
+/// response was received (even one that failed to record), else
+/// `cancelled`.
 class InspectorLink extends Link {
   /// Creates a link recording into [store] while [isEnabled] returns true.
   InspectorLink({
@@ -46,70 +62,103 @@ class InspectorLink extends Link {
     } catch (_) {
       enabled = false;
     }
-    if (!enabled) return forward!(request);
-    return _record(request, forward!);
+    final downstream = forward!(request);
+    if (!enabled) return downstream;
+    return _record(request, downstream);
   }
 
-  // A manual controller rather than `async*`: an async* generator only
-  // processes a consumer's cancel at its next yield, which would leave the
-  // downstream (e.g. a subscription) running until the next event.
-  Stream<Response> _record(Request request, NextLink forward) {
+  Stream<Response> _record(Request request, Stream<Response> downstream) {
     late final StreamController<Response> controller;
     StreamSubscription<Response>? sub;
     InspectedCall? call;
     var isSubscription = false;
+    var received = false;
     var anyErrors = false;
     var finished = false;
+    var started = false;
 
-    void fail(Object e, StackTrace st) {
-      finished = true;
-      final c = call;
-      if (c != null) _safe(() => _onFailure(c, e));
-      controller.addError(e, st);
-      controller.close();
+    void add(Response r) {
+      if (controller.isClosed) return;
+      try {
+        controller.add(r);
+      } catch (_) {}
     }
 
-    controller = StreamController<Response>(
-      onListen: () {
-        call = _safe(() => _begin(request));
-        isSubscription = call?.operationType == OperationType.subscription;
-        try {
-          sub = forward(request).listen(
-            (response) {
-              final c = call;
-              if (c != null) {
-                final hadErrors = _safe(
-                  () => _onResponse(c, response, isSubscription),
-                );
-                if (hadErrors ?? false) anyErrors = true;
-              }
-              controller.add(response);
-            },
-            onError: fail,
-            onDone: () {
-              finished = true;
-              final c = call;
-              if (c != null) {
-                _safe(() => _onComplete(c, isSubscription, anyErrors));
-              }
-              controller.close();
-            },
+    void addError(Object e, StackTrace st) {
+      if (controller.isClosed) return;
+      try {
+        controller.addError(e, st);
+      } catch (_) {}
+    }
+
+    void close() {
+      if (controller.isClosed) return;
+      try {
+        controller.close();
+      } catch (_) {}
+    }
+
+    void onListen() {
+      if (started) return;
+      started = true;
+      call = _safe(() => _begin(request));
+      isSubscription = call?.operationType == OperationType.subscription;
+      try {
+        sub = downstream.listen(
+          (response) {
+            received = true;
+            if (response.errors?.isNotEmpty ?? false) anyErrors = true;
+            final c = call;
+            if (c != null) {
+              _safe(() => _onResponse(c, response, isSubscription));
+            }
+            add(response);
+          },
+          // The raw stream keeps going after an error, so do not close or
+          // mark the call finished here.
+          onError: (Object e, StackTrace st) {
+            final c = call;
+            if (c != null) _safe(() => _onFailure(c, e));
+            addError(e, st);
+          },
+          onDone: () {
+            finished = true;
+            final c = call;
+            if (c != null) {
+              _safe(() => _finalize(c, received, anyErrors));
+            }
+            close();
+          },
+        );
+      } catch (e, st) {
+        final c = call;
+        if (c != null) _safe(() => _onFailure(c, e));
+        finished = true;
+        addError(e, st);
+        close();
+      }
+    }
+
+    FutureOr<void> onCancel() {
+      if (!finished) {
+        finished = true;
+        final c = call;
+        if (c != null) _safe(() => _finalize(c, received, anyErrors));
+      }
+      return sub?.cancel();
+    }
+
+    controller = downstream.isBroadcast
+        ? StreamController<Response>.broadcast(
+            onListen: onListen,
+            onCancel: onCancel,
+          )
+        : StreamController<Response>(
+            onListen: onListen,
+            onPause: () => sub?.pause(),
+            onResume: () => sub?.resume(),
+            onCancel: onCancel,
           );
-        } catch (e, st) {
-          fail(e, st);
-        }
-      },
-      onPause: () => sub?.pause(),
-      onResume: () => sub?.resume(),
-      onCancel: () {
-        if (!finished) {
-          finished = true;
-          final c = call;
-          if (c != null) _safe(() => _onCancel(c));
-        }
-        return sub?.cancel();
-      },
-    );
     return controller.stream;
   }
 
@@ -166,7 +215,7 @@ class InspectorLink extends Link {
       for (final e in errors)
         Map<String, dynamic>.from(
           redaction.json(<String, Object?>{
-                'message': e.message,
+                'message': _scrub(e.message),
                 if (e.locations != null)
                   'locations': [
                     for (final l in e.locations!)
@@ -180,62 +229,65 @@ class InspectorLink extends Link {
     ];
   }
 
-  /// Records [response]; returns whether it carried GraphQL errors.
-  bool _onResponse(InspectedCall call, Response response, bool subscription) {
+  String _scrub(String text) {
+    try {
+      return redaction.text(text, maxLength: _maxErrorLength);
+    } catch (_) {
+      return InspectorRedaction.textUnavailable;
+    }
+  }
+
+  void _onResponse(InspectedCall call, Response response, bool subscription) {
     final data = redaction.json(response.data);
     final errors = _errorsOf(response);
     final now = DateTime.now();
+    final http = response.context.entry<HttpLinkResponseContext>();
+    if (http != null) call.httpStatus = http.statusCode;
+    call.duration = now.difference(call.startedAt);
     if (subscription) {
+      // Recovered after a transport error: pending until completion.
+      if (call.status == InspectedStatus.transportError) {
+        call
+          ..status = InspectedStatus.pending
+          ..transportError = null;
+      }
+      // addEvent notifies, so no separate update (one notification/event).
       store.addEvent(call, InspectedEvent(at: now, data: data, errors: errors));
     } else {
       call
         ..responseData = data
         ..errors = errors
+        ..transportError = null
         ..status = errors.isNotEmpty
             ? InspectedStatus.graphqlError
             : InspectedStatus.ok;
+      store.update(call);
     }
-    final http = response.context.entry<HttpLinkResponseContext>();
-    if (http != null) call.httpStatus = http.statusCode;
-    call.duration = now.difference(call.startedAt);
-    store.update(call);
-    return errors.isNotEmpty;
   }
 
-  void _onComplete(InspectedCall call, bool subscription, bool anyErrors) {
+  void _finalize(InspectedCall call, bool received, bool anyErrors) {
     call.duration = DateTime.now().difference(call.startedAt);
-    if (subscription) {
-      if (call.status == InspectedStatus.pending) {
-        call.status = anyErrors
-            ? InspectedStatus.graphqlError
-            : InspectedStatus.ok;
-      }
-    } else if (call.status == InspectedStatus.pending) {
-      call.status = InspectedStatus.cancelled;
+    if (call.status == InspectedStatus.pending) {
+      call.status = !received
+          ? InspectedStatus.cancelled
+          : anyErrors
+          ? InspectedStatus.graphqlError
+          : InspectedStatus.ok;
     }
     store.update(call);
   }
 
   void _onFailure(InspectedCall call, Object error) {
-    var text = error.toString();
+    String text;
     try {
-      text = redaction.document(text);
-    } catch (_) {}
-    if (text.length > _maxErrorLength) {
-      text = text.substring(0, _maxErrorLength);
+      text = _scrub(error.toString());
+    } catch (_) {
+      text = InspectorRedaction.textUnavailable;
     }
     call
       ..status = InspectedStatus.transportError
       ..transportError = text
       ..duration = DateTime.now().difference(call.startedAt);
-    store.update(call);
-  }
-
-  void _onCancel(InspectedCall call) {
-    call.duration = DateTime.now().difference(call.startedAt);
-    if (call.status == InspectedStatus.pending) {
-      call.status = InspectedStatus.cancelled;
-    }
     store.update(call);
   }
 }

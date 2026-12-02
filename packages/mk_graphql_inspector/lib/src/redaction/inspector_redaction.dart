@@ -148,6 +148,237 @@ class InspectorRedaction {
     return out;
   }
 
+  /// Placeholder returned by [text] if scrubbing fails.
+  static const String textUnavailable = '<error text unavailable>';
+
+  /// Marker appended by [text] when the output was truncated.
+  static const String truncationMarker = '...[truncated]';
+
+  static bool _isIdent(int c) =>
+      (c >= 0x30 && c <= 0x39) ||
+      (c >= 0x41 && c <= 0x5a) ||
+      (c >= 0x61 && c <= 0x7a) ||
+      c == 0x5f ||
+      c == 0x2d ||
+      c == 0x2e;
+
+  static bool _isJwtChar(int c) =>
+      (c >= 0x30 && c <= 0x39) ||
+      (c >= 0x41 && c <= 0x5a) ||
+      (c >= 0x61 && c <= 0x7a) ||
+      c == 0x5f ||
+      c == 0x2d;
+
+  static bool _isWs(int c) =>
+      c == 0x20 || c == 0x09 || c == 0x0a || c == 0x0d || c == 0x0c;
+
+  static bool _isQuote(int c) => c == 0x22 || c == 0x27;
+
+  /// Scrubs free-form text (exception messages, error strings) of secrets
+  /// and truncates it to [maxLength].
+  ///
+  /// Masks `Bearer`/`Basic` credentials, `key=value` / `key: value` / quoted
+  /// JSON-style pairs whose key matches [keyFragments] (or is one of
+  /// [headerNames], masked to the end of the line), URL userinfo and the
+  /// values of sensitive URL query parameters, and JWT-looking tokens.
+  /// Truncation happens after scrubbing, so a secret never partially
+  /// survives a cut. Runs in linear time and never throws; on failure it
+  /// returns [textUnavailable].
+  String text(String input, {int maxLength = 1000}) {
+    try {
+      final scrubbed = _scrubText(input);
+      if (scrubbed.length <= maxLength) return scrubbed;
+      var cut = maxLength < 0 ? 0 : maxLength;
+      if (cut > 0 && (scrubbed.codeUnitAt(cut - 1) & 0xfc00) == 0xd800) {
+        cut--;
+      }
+      return scrubbed.substring(0, cut) + truncationMarker;
+    } catch (_) {
+      return textUnavailable;
+    }
+  }
+
+  String _scrubText(String s) {
+    final n = s.length;
+    final out = StringBuffer();
+    final frags = keyFragments.map(_norm).where((f) => f.isNotEmpty).toList();
+    final names = headerNames.map(_norm).toSet();
+    var i = 0;
+    while (i < n) {
+      final c = s.codeUnitAt(i);
+      // URL authority: strip userinfo.
+      if (c == 0x3a && s.startsWith('//', i + 1)) {
+        out.write('://');
+        var a = i + 3;
+        var at = -1;
+        while (a < n) {
+          final ch = s.codeUnitAt(a);
+          if (ch == 0x2f ||
+              ch == 0x3f ||
+              ch == 0x23 ||
+              _isWs(ch) ||
+              _isQuote(ch)) {
+            break;
+          }
+          if (ch == 0x40) at = a;
+          a++;
+        }
+        out.write(s.substring(at < 0 ? i + 3 : at + 1, a));
+        i = a;
+        continue;
+      }
+      if (!_isIdent(c)) {
+        out.writeCharCode(c);
+        i++;
+        continue;
+      }
+      var j = i;
+      while (j < n && _isIdent(s.codeUnitAt(j))) {
+        j++;
+      }
+      // JWT.
+      if (s.startsWith('eyJ', i)) {
+        var p = i + 3;
+        final s1 = p;
+        while (p < n && _isJwtChar(s.codeUnitAt(p))) {
+          p++;
+        }
+        if (p > s1 && p < n && s.codeUnitAt(p) == 0x2e) {
+          p++;
+          final s2 = p;
+          while (p < n && _isJwtChar(s.codeUnitAt(p))) {
+            p++;
+          }
+          if (p > s2 && p < n && s.codeUnitAt(p) == 0x2e) {
+            p++;
+            while (p < n && _isJwtChar(s.codeUnitAt(p))) {
+              p++;
+            }
+            out.write(mask);
+            i = p;
+            continue;
+          }
+        }
+      }
+      final word = s.substring(i, j);
+      final lower = word.toLowerCase();
+      // Bearer / Basic credentials.
+      if (lower == 'bearer' || lower == 'basic') {
+        var k = j;
+        while (k < n && _isWs(s.codeUnitAt(k))) {
+          k++;
+        }
+        var e = k;
+        while (e < n && !_isWs(s.codeUnitAt(e))) {
+          e++;
+        }
+        if (k > j && e > k) {
+          out
+            ..write(word)
+            ..write(s.substring(j, k))
+            ..write(mask);
+          i = e;
+          continue;
+        }
+      }
+      // key <sep> value pairs.
+      var k = j;
+      while (k < n && s.codeUnitAt(k) == 0x5c) {
+        k++;
+      }
+      if (k < n && _isQuote(s.codeUnitAt(k))) k++;
+      while (k < n && (s.codeUnitAt(k) == 0x20 || s.codeUnitAt(k) == 0x09)) {
+        k++;
+      }
+      final isSep =
+          k < n &&
+          (s.codeUnitAt(k) == 0x3d ||
+              (s.codeUnitAt(k) == 0x3a && !s.startsWith('//', k + 1)));
+      if (isSep) {
+        final norm = _norm(word);
+        final isName = names.contains(norm);
+        final sensitive = isName || frags.any(norm.contains);
+        if (sensitive) {
+          out.write(s.substring(i, k + 1));
+          var v = k + 1;
+          while (v < n &&
+              (s.codeUnitAt(v) == 0x20 || s.codeUnitAt(v) == 0x09)) {
+            out.writeCharCode(s.codeUnitAt(v));
+            v++;
+          }
+          i = _maskValue(s, v, out, toLineEnd: isName);
+          continue;
+        }
+      }
+      out.write(word);
+      i = j;
+    }
+    return out.toString();
+  }
+
+  // Writes the masked form of the value starting at [v]; returns the index
+  // after it.
+  int _maskValue(String s, int v, StringBuffer out, {required bool toLineEnd}) {
+    final n = s.length;
+    if (v >= n) {
+      out.write(mask);
+      return n;
+    }
+    var q = v;
+    var escaped = false;
+    if (s.codeUnitAt(q) == 0x5c && q + 1 < n && _isQuote(s.codeUnitAt(q + 1))) {
+      escaped = true;
+      q++;
+    }
+    final c = s.codeUnitAt(q);
+    if (_isQuote(c)) {
+      final close = s.indexOf(String.fromCharCode(c), q + 1);
+      final end = close < 0 ? n : close;
+      final bs = escaped ? String.fromCharCode(0x5c) : '';
+      out
+        ..write(bs)
+        ..writeCharCode(c)
+        ..write(mask);
+      if (close < 0) return n;
+      // Drop a trailing backslash of an escaped closing quote.
+      out
+        ..write(bs)
+        ..writeCharCode(c);
+      return end + 1;
+    }
+    var e = v;
+    if (toLineEnd) {
+      while (e < n && s.codeUnitAt(e) != 0x0a && s.codeUnitAt(e) != 0x0d) {
+        e++;
+      }
+    } else {
+      final first = _firstToken(s, v);
+      e = first;
+      final w = s.substring(v, e).toLowerCase();
+      if (w == 'bearer' || w == 'basic') {
+        var k = e;
+        while (k < n && _isWs(s.codeUnitAt(k))) {
+          k++;
+        }
+        e = _firstToken(s, k);
+      }
+    }
+    out.write(mask);
+    return e;
+  }
+
+  static int _firstToken(String s, int from) {
+    var e = from;
+    while (e < s.length) {
+      final ch = s.codeUnitAt(e);
+      if (_isWs(ch) || ch == 0x26 || ch == 0x2c || ch == 0x3b || _isQuote(ch)) {
+        break;
+      }
+      e++;
+    }
+    return e;
+  }
+
   /// Returns [source] with literal values of sensitive arguments, object
   /// fields and variable defaults (e.g. `password: "hunter2"`,
   /// `$token: String = "x"`) replaced by the mask.

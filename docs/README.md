@@ -1,11 +1,12 @@
 # mk_graphql Documentation
 
-This repository is a monorepo with two published packages:
+This repository is a monorepo with three packages:
 
 | Package | What it is | Docs |
 |---|---|---|
 | [`mk_graphql`](../packages/mk_graphql) | The runtime GraphQL client: link pipeline, normalized cache, fetch policies, pagination, error mapping. | [docs/mk_graphql](mk_graphql/getting-started.md) |
 | [`mk_graphql_generator`](../packages/mk_graphql_generator) | The `build_runner` code generator that turns `.graphql`/`.gql` files into typed Freezed requests, variables, and response models for `mk_graphql`. | [docs/mk_graphql_generator](mk_graphql_generator/getting-started.md) |
+| [`mk_graphql_inspector`](../packages/mk_graphql_inspector) | An in-app traffic inspector for `mk_graphql`: records GraphQL calls behind a runtime feature flag and shows them in a list/detail UI. Not published yet. | [docs/mk_graphql_inspector](mk_graphql_inspector/getting-started.md) |
 
 ## Where to start
 
@@ -24,6 +25,12 @@ This repository is a monorepo with two published packages:
 - [Debug Proxy](mk_graphql/debug-proxy.md) — route traffic through HTTP Toolkit, Charles or mitmproxy during development, with a release-build guard.
 - [Caching](mk_graphql/caching.md) — normalized in-memory cache, deterministic canonical key sorting, optimistic responses, `watchQuery`.
 - [Pagination](mk_graphql/pagination.md) — automatic list and Relay connection merging with `client.fetchMore` / `req.fetchMore`, and reactive `GraphQLPaginator`.
+
+## mk_graphql_inspector (traffic inspector)
+
+- [Getting Started](mk_graphql_inspector/getting-started.md) — installing, adding `inspector.link` to the client, the `InspectorOverlay`, `inspector.open(context)` and the list/detail screens.
+- [Feature Flags](mk_graphql_inspector/feature-flags.md) — switching the inspector per user from remote config, default-off, what a flag flip does, and how it combines with pinning and the debug proxy.
+- [Redaction](mk_graphql_inspector/redaction.md) — what is masked at capture time, defaults, customization and limitations; the store is memory-only and capped.
 
 ## mk_graphql_generator (codegen)
 

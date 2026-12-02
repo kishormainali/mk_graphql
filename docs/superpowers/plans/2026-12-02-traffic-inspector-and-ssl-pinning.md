@@ -14,7 +14,7 @@
 
 - Core `mk_graphql` → version `1.7.0`; `mk_graphql_inspector` → `0.1.0` (inspector depends on `mk_graphql: ^1.7.0`, `resolution: workspace`).
 - SDK `'>=3.11.0 <4.0.0'`, Flutter `'>=3.47.0'` (same as core).
-- Pinning: SHA-256 of the DER certificate; `enabled()` evaluated per new TLS handshake; pinning only tightens trust (runs after normal validation); empty fingerprint set or unsupported adapter/platform **throws**, never silently no-ops.
+- Pinning: SHA-256 of the DER certificate; `enabled()` evaluated per new TLS handshake; pinning is checked during the TLS handshake (never after request bytes are sent); pinned hosts trust exactly the pinned leaf fingerprint, other hosts keep normal trust; empty fingerprint set or unsupported adapter/platform **throws**, never silently no-ops.
 - Debug proxy: ignores `enabled()` and stays `DIRECT` when `kReleaseMode` unless `allowInRelease: true`.
 - Inspector: off by default; memory only; default cap 500 entries; redaction at capture time (never store raw secrets); `Authorization`, `Cookie`, `Set-Cookie` headers redacted by default; store cleared when the flag turns off (`clearOnDisable: true` default).
 - The inspector must never change or break traffic: any internal failure is swallowed, the request/response passes through untouched.
@@ -64,9 +64,13 @@
                 bool Function()? enabled, Set<String>? allowedHosts});
     bool get isEnabled;                                   // enabled?.call() ?? true
     bool accepts({required List<int> derCertificate, required String host});
-    void applyTo(Dio dio);   // sets IOHttpClientAdapter.validateCertificate; throws StateError if adapter isn't IOHttpClientAdapter
+    void applyTo(Dio dio);   // replaces dio.httpClientAdapter with a PinnedHttpClientAdapter wrapping the existing IOHttpClientAdapter; throws StateError if it isn't one; idempotent (never double-wraps)
+    HttpClient createPinnedHttpClient();   // HttpClient(context: SecurityContext(withTrustedRoots: false)) whose badCertificateCallback accepts only when accepts(der, host) — handshake-time check, before any request bytes
   }
+  /// Per request: pinned adapter when isEnabled && host pinned, else the original adapter.
+  class PinnedHttpClientAdapter implements HttpClientAdapter { ... }   // @internal fields expose the two inner IOHttpClientAdapters
   ```
+  **Ruling (replaces `validateCertificate`):** Dio's `validateCertificate` runs only after the request (headers + body) has been sent, so a rogue-CA attacker would receive `Authorization` before rejection. Pinning must reject during the TLS handshake. Pinned hosts therefore trust exactly the pinned leaf fingerprint (all-roots-untrusted context + `badCertificateCallback`); unpinned hosts or `enabled() == false` use the original adapter with normal trust. Runtime switching is per request, no reset needed.
   `allowedHosts == null` means "pin every host" at this layer (the client narrows it to the configured URLs' hosts in Task 4).
 
 - [ ] **Step 1: Write failing tests**:
@@ -78,7 +82,7 @@
   - `applyTo throws StateError for a non-IO adapter`.
   - Integration (`HttpServer.bindSecure` with a self-signed test cert checked into `test/fixtures/`): pinned Dio completes with the right fingerprint; wrong fingerprint throws `DioException` of type `badCertificate`; `enabled: () => false` completes against the same wrong fingerprint.
 - [ ] **Step 2: Run** → FAIL.
-- [ ] **Step 3: Implement** with `crypto` `sha256`; normalize by stripping `:`/whitespace and lowercasing; `applyTo` assigns `validateCertificate: (cert, host, port) => cert != null && accepts(...)`. Note: if Dio's `validateCertificate` isn't invoked for system-valid certs in the installed Dio version, switch the integration test fixture to a self-signed cert trusted via `createHttpClient` `SecurityContext` — behavior to preserve: wrong fingerprint is rejected even when the chain is valid.
+- [ ] **Step 3: Implement** with `crypto` `sha256`; normalize by stripping `:`/whitespace and lowercasing; `applyTo` installs the `PinnedHttpClientAdapter` (see ruling above); `close(force)` closes both inner adapters. Extra test required: a pinned request to a server with a **wrong** cert must fail **before the server receives any request** (assert the server handler never ran) — this is the behavior the previous `validateCertificate` approach failed.
 - [ ] **Step 4: Run** → PASS.
 - [ ] **Step 5: Commit** `feat(security): add SslPinning`.
 
@@ -95,7 +99,7 @@
     DebugProxy({required String host, required int port,
                 bool Function()? enabled, bool allowInRelease = false});
     String findProxy(Uri uri);     // 'PROXY host:port' or 'DIRECT'
-    void applyTo(Dio dio);         // wraps IOHttpClientAdapter.createHttpClient, sets findProxy; keeps any existing createHttpClient
+    void applyTo(Dio dio);         // wraps createHttpClient of the Dio's IOHttpClientAdapter, or of BOTH inner adapters when the adapter is a PinnedHttpClientAdapter (Task 2); sets findProxy; keeps any existing createHttpClient; order of applying pinning/proxy must not matter
   }
   ```
 - Consumes: nothing from earlier tasks.
@@ -114,7 +118,7 @@
 - Consumes: `SslPinning.applyTo`, `DebugProxy.applyTo`.
 - Produces: parameters `SslPinning? sslPinning`, `DebugProxy? debugProxy` on factory and `create`; `void resetConnections()` (closes the Dio adapter with `force: true` so the next request makes a fresh handshake; no-op for `fromLink` clients).
 
-- [ ] **Step 1: Write failing tests**: `sslPinning is applied to the supplied Dio` (adapter's `validateCertificate` is non-null); `debugProxy is applied`; `both can be applied together`; `client created without either leaves the Dio adapter untouched`; `sslPinning with allowedHosts null pins only the hosts of url/wsUrl/sseUrl` (verify through `accepts` on an unrelated host); `resetConnections closes the adapter` (spy adapter records `close(force: true)`); `resetConnections is a no-op on fromLink clients`.
+- [ ] **Step 1: Write failing tests**: `sslPinning is applied to the supplied Dio` (`dio.httpClientAdapter is PinnedHttpClientAdapter`); `debugProxy is applied`; `both can be applied together`; `client created without either leaves the Dio adapter untouched`; `sslPinning with allowedHosts null pins only the hosts of url/wsUrl/sseUrl` (verify through `accepts` on an unrelated host); `resetConnections closes the adapter` (spy adapter records `close(force: true)`); `resetConnections is a no-op on fromLink clients`.
 - [ ] **Step 2: Run** → FAIL.
 - [ ] **Step 3: Implement.** Apply to the single resolved `dioInstance` before `_buildPipeline`. When `sslPinning.allowedHosts == null`, the client passes a derived copy limited to the hosts of `url`/`wsUrl`/`sseUrl`. Platform check: first `grep -rn "dart:io" packages/mk_graphql/lib`; if core already imports it unconditionally, import `package:dio/io.dart` directly, otherwise add a conditional import (`io` / stub that throws `UnsupportedError` when pinning or proxy is configured).
 - [ ] **Step 4: Run** new tests + full suite → PASS.
@@ -126,7 +130,7 @@
 - Modify (only if proven): `packages/mk_graphql/lib/src/link/transport/websocket_link.dart` (`WebSocketChannel.connect` at ~245)
 - Test: `packages/mk_graphql/test/websocket_security_test.dart`
 
-- [ ] **Step 1:** Try `IOWebSocketChannel.connect(uri, customClient: HttpClient())` for (a) proxy via `findProxy`, (b) pinning via a `SecurityContext` that trusts only supplied certificates (spec calls for fingerprint pinning; `badCertificateCallback` alone cannot see otherwise-valid certs).
+- [ ] **Step 1:** Try `IOWebSocketChannel.connect(uri, customClient: HttpClient())` for (a) proxy via `findProxy`, (b) pinning via `SslPinning.createPinnedHttpClient()` (Task 2: untrusted-roots context + fingerprint `badCertificateCallback`, a handshake-time check) passed as `customClient`; per connect, use it only when `isEnabled` and the host is pinned, else a normal client.
 - [ ] **Step 2:** Write a test against an in-process `HttpServer.bindSecure` WebSocket server proving: wrong cert → connection fails; right cert → connects. Only keep an implementation whose test passes.
 - [ ] **Step 3:** If proven, thread optional `SslPinning?`/`DebugProxy?` into `WebSocketLink` and the client's `WebSocketLink(...)` construction; if not, add nothing and record in Task 8's docs that WebSocket is not covered, with the reason. Either outcome is acceptable; the doc comments on `SslPinning`/`DebugProxy` must match what shipped.
 - [ ] **Step 4:** Run full suite. **Step 5: Commit** `feat(websocket): pinning/proxy support` or `docs: note websocket not covered`.

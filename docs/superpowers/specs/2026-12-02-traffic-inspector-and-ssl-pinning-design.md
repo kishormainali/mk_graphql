@@ -73,16 +73,20 @@ GraphQLClient(
 )
 ```
 
-- Implemented via `IOHttpClientAdapter.validateCertificate` on the Dio the client uses
-  (runs after the normal chain validation, so pinning only ever tightens trust).
-  When `enabled()` is false the callback accepts (default trust still applies).
-  Hosts not in `allowedHosts` are not pinned.
+- Implemented as a handshake-time check (Ruling 2026-12-02: Dio's `validateCertificate` only
+  runs after the request has been sent, which would leak `Authorization` to a rogue-CA attacker).
+  `applyTo(Dio)` wraps the Dio's `IOHttpClientAdapter` in a `PinnedHttpClientAdapter` that, per request,
+  routes pinned hosts (when `enabled()`) through an `HttpClient` with an untrusted-roots
+  `SecurityContext` whose `badCertificateCallback` accepts only the pinned leaf fingerprint, and
+  everything else through the original adapter. Pinned hosts therefore trust exactly the pin
+  (no chain/expiry check); unpinned hosts or `enabled() == false` keep normal trust. Hosts not in
+  `allowedHosts` are not pinned.
 - If the caller supplied a Dio whose adapter isn't an `IOHttpClientAdapter`
   (or the platform is web) and pinning is configured, construction throws
   `StateError`/asserts rather than silently not pinning. Also exposed as
   `SslPinning.applyTo(Dio)` for apps that wire their own Dio.
-- Runtime toggle takes effect on **new** connections; pooled connections already
-  validated stay open. `GraphQLClient.resetConnections()` (closes the adapter with
+- The toggle is evaluated per request (routing), so it takes effect immediately for pinning; pooled
+  connections already established stay open. `GraphQLClient.resetConnections()` (closes the adapter with
   `force: true`) lets an app apply a flag change immediately.
 - Empty fingerprint set with pinning enabled throws (would reject everything).
 - **WebSocket caveat (builder to verify, user to confirm):** `WebSocketLink` doesn't go

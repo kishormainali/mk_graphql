@@ -214,20 +214,58 @@ void main() {
     addTearDown(flag.dispose);
     final inspector = MkGraphQLInspector(enabled: flag);
     addTearDown(inspector.dispose);
+    final dioInstance = dio.Dio()..httpClientAdapter = _StubAdapter();
+    addTearDown(() => dioInstance.close(force: true));
     final client = GraphQLClient(
       url: 'https://example.test/graphql',
-      dio: dio.Dio()..httpClientAdapter = _StubAdapter(),
-      interceptors: [inspector.link],
+      dio: dioInstance,
+      interceptors: [_SecretHeaderLink(), inspector.link],
     );
+    addTearDown(client.dispose);
 
     var responses = await client.request(const _Req()).toList();
     expect(responses.last.data?.x, 1);
     expect(inspector.store.calls, hasLength(1));
     final call = inspector.store.calls.single;
     expect(call.status, InspectedStatus.ok);
-    final dump = '${call.requestHeaders} ${call.variables}';
-    expect(dump, isNot(contains('secret-token')));
-    expect(dump, isNot(contains('hunter2')));
+
+    expect(call.requestHeaders, isNotEmpty);
+    final auth = call.requestHeaders.entries.where(
+      (e) => e.key.toLowerCase() == 'authorization',
+    );
+    expect(auth, hasLength(1));
+    expect(auth.single.value, '***');
+    expect(call.variables['n'], 1);
+    expect(call.variables['password'], '***');
+    expect(call.responseData, isNotNull);
+    expect(call.responseData.toString(), contains('x'));
+
+    final strings = <String>[];
+    void walk(Object? v) {
+      if (v is Map) {
+        v.forEach((k, val) {
+          walk(k);
+          walk(val);
+        });
+      } else if (v is Iterable) {
+        v.forEach(walk);
+      } else if (v != null) {
+        strings.add(v.toString());
+      }
+    }
+
+    walk(call.requestHeaders);
+    walk(call.variables);
+    walk(call.responseData);
+    walk(call.document);
+    walk(call.transportError);
+    for (final e in call.events) {
+      walk(e.data);
+      walk(e.errors);
+    }
+    final all = strings.join('\n');
+    expect(all, isNot(contains('secret-token')));
+    expect(all, isNot(contains('hunter2')));
 
     flag.value = false;
     expect(inspector.store.calls, isEmpty);
@@ -235,4 +273,16 @@ void main() {
     expect(responses.last.data?.x, 1);
     expect(inspector.store.calls, isEmpty);
   });
+}
+
+class _SecretHeaderLink extends Link {
+  @override
+  Stream<gql.Response> request(gql.Request request, [NextLink? forward]) =>
+      forward!(
+        request.withContextEntry(
+          const gql.HttpLinkHeaders(
+            headers: {'Authorization': 'Bearer secret-token'},
+          ),
+        ),
+      );
 }

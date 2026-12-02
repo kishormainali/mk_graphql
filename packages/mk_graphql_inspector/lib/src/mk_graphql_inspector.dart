@@ -7,15 +7,29 @@ import 'store/inspector_store.dart';
 
 /// Feature-flag driven entry point of the traffic inspector.
 ///
+/// Typical per-user wiring: feed a [ValueNotifier] from your remote config
+/// and hand it to the inspector.
+///
 /// ```dart
-/// final inspector = MkGraphQLInspector(enabled: flagNotifier);
-/// GraphQLClient(url: ..., interceptors: [inspector.link]);
+/// final flag = ValueNotifier<bool>(false);
+/// final sub = remoteConfig.onChange.listen(
+///   (c) => flag.value = c.boolFor('inspector') && user.isInternal,
+/// );
+///
+/// final inspector = MkGraphQLInspector(enabled: flag);
+/// final client = GraphQLClient(url: ..., interceptors: [inspector.link]);
+///
+/// // On teardown. The inspector never disposes the flag you gave it.
+/// await sub.cancel();
+/// inspector.dispose();
+/// flag.dispose();
 /// ```
 ///
 /// The [link] is created once and can stay installed permanently: recording
-/// follows the current value of the [enabled] flag on every request, so
-/// toggling needs no re-wiring. Without a flag the inspector is always
-/// disabled.
+/// follows the current value of the flag on every request, so toggling needs
+/// no re-wiring. Without a flag the inspector is always disabled. When the
+/// flag turns off, recorded calls are discarded unless `clearOnDisable` is
+/// false.
 class MkGraphQLInspector {
   /// Creates an inspector recording while [enabled] is true.
   ///
@@ -60,11 +74,14 @@ class MkGraphQLInspector {
   }
 
   /// The flag for UI to listen to; constant false when no flag was given.
-  /// Owned by the caller of the constructor, never disposed here.
+  /// Owned by the caller of the constructor, never disposed here. It is the
+  /// caller's flag itself, so after [dispose] it still reports the flag's
+  /// value while [isEnabled] is false.
   ValueListenable<bool> get enabledListenable =>
       _flag ?? const _ConstantFalse();
 
   void _onFlagChanged() {
+    if (_disposed) return;
     try {
       final now = isEnabled;
       if (_wasEnabled && !now && _clearOnDisable) store.clear();

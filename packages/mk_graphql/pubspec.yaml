@@ -40,3 +40,7 @@ dev_dependencies:
   flutter_secure_storage: ^11.2.0
   flutter_secure_storage_platform_interface: ^2.1.1
   shared_preferences_platform_interface: ^2.4.1
+
+# Throwaway TEST-ONLY TLS key (see test/fixtures/README.md); not a real secret.
+false_secrets:
+  - /test/fixtures/localhost_key.pem

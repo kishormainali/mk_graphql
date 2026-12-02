@@ -10,14 +10,23 @@ typedef WebSocketConnection = ({
 });
 
 /// Platforms without `dart:io` (web): the browser owns TLS and proxying, so
-/// pinning and proxying cannot be applied. [GraphQLClient] rejects them there.
+/// pinning and proxying cannot be applied: throws [UnsupportedError] if either
+/// is given, so `WebSocketLink` used directly never silently ignores them.
 WebSocketConnection connectWebSocket(
   Uri uri, {
   Iterable<String>? protocols,
   SslPinning? sslPinning,
   DebugProxy? debugProxy,
   void Function(Object client)? onClientCreated,
-}) => (
-  channel: WebSocketChannel.connect(uri, protocols: protocols),
-  release: () {},
-);
+}) {
+  if (sslPinning != null || debugProxy != null) {
+    throw UnsupportedError(
+      'sslPinning and debugProxy are not supported on web: the browser owns '
+      'TLS and proxy handling.',
+    );
+  }
+  return (
+    channel: WebSocketChannel.connect(uri, protocols: protocols),
+    release: () {},
+  );
+}

@@ -18,7 +18,9 @@ typedef WebSocketConnection = ({
 /// `SslPinning.createPinnedHttpClient()` (handshake-time fingerprint check,
 /// no system roots); otherwise it is a plain client. [debugProxy] is applied
 /// to whichever client is used, so a proxy that re-signs TLS fails a pinned
-/// host, as for HTTP. The client is closed by the returned `release`.
+/// host, as for HTTP. A cleartext (`ws://`) URL for a pinned host throws a
+/// [StateError] instead of connecting unpinned. The client is closed by the
+/// returned `release`.
 WebSocketConnection connectWebSocket(
   Uri uri, {
   Iterable<String>? protocols,
@@ -36,6 +38,14 @@ WebSocketConnection connectWebSocket(
       sslPinning != null &&
       sslPinning.isEnabled &&
       sslPinning.pinsHost(uri.host);
+  if (pinned && uri.scheme != 'wss' && uri.scheme != 'https') {
+    // No TLS means no handshake to pin: fail closed instead of connecting in
+    // cleartext on a client that merely looks pinned.
+    throw StateError(
+      'Host ${uri.host} is pinned but the URL is cleartext (${uri.scheme}); '
+      'use wss:// or disable pinning via enabled().',
+    );
+  }
   final client = pinned ? sslPinning.createPinnedHttpClient() : HttpClient();
   if (debugProxy != null) client.findProxy = debugProxy.findProxy;
   onClientCreated?.call(client);

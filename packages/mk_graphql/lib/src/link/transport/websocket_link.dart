@@ -349,6 +349,10 @@ class WebSocketLink extends Link implements ConnectionStatusSource {
   Future<void> _dropConnection() async {
     final sub = _channelSubscription;
     final channel = _channel;
+    // This connection's own client: a reconnect interleaving with the awaits
+    // below must not make us close the new connection's client instead.
+    final release = _releaseClient;
+    _releaseClient = null;
     _channelSubscription = null;
     _channel = null;
     _connected = false;
@@ -369,7 +373,7 @@ class WebSocketLink extends Link implements ConnectionStatusSource {
             .timeout(const Duration(seconds: 2));
       } catch (_) {}
     }
-    _release();
+    release?.call();
   }
 
   void _startTimers() {

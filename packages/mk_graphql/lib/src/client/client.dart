@@ -301,26 +301,28 @@ class GraphQLClient {
     List<Link> interceptors = const [],
 
     /// Certificate pinning for the HTTP transport (queries, mutations, SSE,
-    /// token refresh) and for the WebSocket connection built from [wsUrl]. Applied to the resolved [dio] BEFORE [debugProxy], and
-    /// it MUTATES that instance: its adapter is replaced with a
+    /// token refresh) and for the WebSocket connection built from [wsUrl].
+    /// Applied to the resolved [dio] BEFORE [debugProxy], and it MUTATES that instance: its adapter is replaced with a
     /// [PinnedHttpClientAdapter], so a caller-supplied [dio] is changed and
     /// throws [StateError] if it is already pinned or has no IO adapter.
     /// When the policy's `allowedHosts` is `null`, only the hosts of [url],
     /// [wsUrl] and [sseUrl] are pinned; otherwise `allowedHosts` is used as
     /// given. WebSocket connections are pinned at handshake time, per connect,
     /// when enabled and the host is in scope; a [subscriptionLink] you supply
-    /// yourself is not touched. Pinning rejects a re-signing [debugProxy] for pinned hosts by design; share one flag
-    /// (`enabled: () => !proxying`) between the two. Not supported on web
-    /// (throws [UnsupportedError]).
+    /// yourself is not touched. A cleartext (`http://` / `ws://`) URL for a
+    /// pinned host fails closed instead of connecting unpinned. Pinning
+    /// rejects a re-signing [debugProxy] for pinned hosts by design; share
+    /// one flag (`enabled: () => !proxying`) between the two. Not supported
+    /// on web (throws [UnsupportedError]).
     SslPinning? sslPinning,
 
     /// Routes HTTP traffic through a development proxy (HTTP Toolkit,
     /// Charles, ...). Applied to the resolved [dio] AFTER [sslPinning], and
     /// it MUTATES that instance's adapter(s), including a caller-supplied
     /// [dio]. The [wsUrl] WebSocket connection is proxied too (not a
-    /// caller-supplied [subscriptionLink]). TLS the proxy
-    /// re-signs fails [sslPinning] for pinned hosts; see there. Not supported
-    /// on web (throws [UnsupportedError]).
+    /// caller-supplied [subscriptionLink]). TLS the proxy re-signs fails
+    /// [sslPinning] for pinned hosts; see there. Not supported on web (throws
+    /// [UnsupportedError]).
     DebugProxy? debugProxy,
   }) {
     _checkSecuritySupported(sslPinning, debugProxy);

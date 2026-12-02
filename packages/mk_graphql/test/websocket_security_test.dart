@@ -8,6 +8,8 @@ import 'package:gql/language.dart';
 import 'package:gql_exec/gql_exec.dart';
 import 'package:mk_graphql/mk_graphql.dart';
 import 'package:mk_graphql/src/link/transport/websocket_connector.dart';
+import 'package:mk_graphql/src/link/transport/websocket_connector_stub.dart'
+    as web_stub;
 
 // Fixture cert/key are TEST-ONLY; see test/fixtures/README.md.
 void main() {
@@ -121,6 +123,103 @@ void main() {
         sslPinning: pin,
       );
       expect(await roundTrip(c), 'echo:"hi"');
+    });
+  });
+
+  group('cleartext and web fail closed', () {
+    test('ws:// to an enabled, in-scope pinned host throws StateError', () {
+      final pin = SslPinning(sha256Fingerprints: {serverFingerprint});
+      expect(
+        () => connectWebSocket(
+          Uri.parse('ws://localhost:${server.port}/graphql'),
+          sslPinning: pin,
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains('cleartext'),
+          ),
+        ),
+      );
+      expect(upgrades, 0);
+    });
+
+    test('ws:// is allowed when pinning is disabled or host not in scope', () {
+      final off = SslPinning(
+        sha256Fingerprints: {serverFingerprint},
+        enabled: () => false,
+      );
+      final scoped = SslPinning(
+        sha256Fingerprints: {serverFingerprint},
+        allowedHosts: {'other.test'},
+      );
+      for (final pin in [off, scoped]) {
+        final c = connectWebSocket(
+          Uri.parse('ws://localhost:1/graphql'),
+          sslPinning: pin,
+        );
+        c.channel.ready.ignore();
+        c.channel.sink.close();
+        c.release();
+      }
+    });
+
+    test('web stub throws UnsupportedError for pinning or proxy', () {
+      final uri = Uri.parse('wss://localhost/graphql');
+      expect(
+        () => web_stub.connectWebSocket(
+          uri,
+          sslPinning: SslPinning(sha256Fingerprints: {'00' * 32}),
+        ),
+        throwsUnsupportedError,
+      );
+      expect(
+        () => web_stub.connectWebSocket(
+          uri,
+          debugProxy: DebugProxy(host: '127.0.0.1', port: 8888),
+        ),
+        throwsUnsupportedError,
+      );
+    });
+  });
+
+  group('GraphQLClient wiring', () {
+    void trustFixtureByDefault() => SecurityContext.defaultContext
+        .setTrustedCertificates('test/fixtures/localhost_cert.pem');
+
+    test('wsUrl is pinned: wrong pin errors the stream, no upgrade', () async {
+      // Default trust accepts the fixture, so only pinning can make this fail.
+      trustFixtureByDefault();
+      final client = GraphQLClient(
+        url: 'https://localhost:${server.port}/graphql',
+        wsUrl: 'wss://localhost:${server.port}/graphql',
+        sslPinning: SslPinning(sha256Fingerprints: {'00' * 32}),
+        addTypename: false,
+      );
+      addTearDown(client.dispose);
+      await expectLater(
+        client.stream(_SubReq()).first.timeout(const Duration(seconds: 5)),
+        throwsA(anything),
+      );
+      expect(upgrades, 0);
+    });
+
+    test('narrowing includes the ws host when it differs from url', () async {
+      trustFixtureByDefault();
+      // url host and wsUrl host are different aliases of the same server.
+      final wrong = GraphQLClient(
+        url: 'https://localhost:${server.port}/graphql',
+        wsUrl: 'wss://127.0.0.1:${server.port}/graphql',
+        sslPinning: SslPinning(sha256Fingerprints: {'00' * 32}),
+        addTypename: false,
+      );
+      addTearDown(wrong.dispose);
+      await expectLater(
+        wrong.stream(_SubReq()).first.timeout(const Duration(seconds: 5)),
+        throwsA(anything),
+      );
+      expect(upgrades, 0);
     });
   });
 
@@ -260,4 +359,32 @@ void main() {
       expect(await allClosed(), isTrue);
     });
   });
+}
+
+class _SubReq
+    extends GraphQLRequest<Map<String, dynamic>, Map<String, dynamic>> {
+  @override
+  Map<String, dynamic> get variables => const {};
+
+  @override
+  String get document => 'subscription Sub { s }';
+
+  @override
+  String get operationName => 'Sub';
+
+  @override
+  Map<String, dynamic> toJsonVars(Map<String, dynamic> vars) => vars;
+
+  @override
+  Map<String, dynamic> parseData(Map<String, dynamic> json) => json;
+
+  @override
+  _SubReq copyWithRequest({
+    Map<String, dynamic>? variables,
+    FetchPolicy? fetchPolicy,
+    ErrorPolicy? errorPolicy,
+    Map<String, String>? headers,
+    CancelToken? cancelToken,
+    Map<String, dynamic>? optimisticResponse,
+  }) => _SubReq();
 }

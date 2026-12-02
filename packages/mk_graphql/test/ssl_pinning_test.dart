@@ -184,6 +184,45 @@ void main() {
         },
       );
 
+      test(
+        'cleartext http to a pinned host fails closed, nothing sent',
+        () async {
+          final plain = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+          addTearDown(() => plain.close(force: true));
+          var plainHandled = 0;
+          plain.listen((req) {
+            plainHandled++;
+            req.response.close();
+          });
+          final dio = buildDio(
+            SslPinning(sha256Fingerprints: {serverFingerprint}),
+          );
+          await expectLater(
+            dio.getUri<String>(Uri.parse('http://localhost:${plain.port}/')),
+            throwsA(
+              isA<DioException>().having(
+                (e) => e.type,
+                'type',
+                DioExceptionType.badCertificate,
+              ),
+            ),
+          );
+          expect(plainHandled, 0);
+
+          // Not pinned (disabled): cleartext still goes through the default route.
+          final off = buildDio(
+            SslPinning(
+              sha256Fingerprints: {serverFingerprint},
+              enabled: () => false,
+            ),
+          );
+          await off.getUri<String>(
+            Uri.parse('http://localhost:${plain.port}/'),
+          );
+          expect(plainHandled, 1);
+        },
+      );
+
       test('pinned host does not fall back to normal trust', () async {
         // Wrong pin, but the default adapter would trust this cert.
         final pin = SslPinning(sha256Fingerprints: {'00' * 32});

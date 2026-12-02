@@ -14,15 +14,20 @@ import 'package:meta/meta.dart';
 /// is made during the TLS handshake, so a mismatching server fails before any
 /// request bytes (headers, auth tokens, body) are sent. Hosts that are not
 /// pinned, or every host while [isEnabled] is `false`, use the original
-/// adapter with normal trust. The switch is evaluated per request.
+/// adapter with normal trust. The switch is evaluated per request. A cleartext
+/// (non-`https`) request to a pinned host fails closed with a
+/// [DioExceptionType.badCertificate] before anything is sent, since there is
+/// no handshake to pin.
 ///
 /// The pinned route uses its own [HttpClient]. Settings the app applied to the
 /// original adapter's `createHttpClient` (proxy, timeouts, user agent,
 /// connection limits, ...) are NOT mirrored to it; repeat them through
 /// `configurePinnedClient` in [applyTo]. The pinned client is strict and
-/// independent of [isEnabled] (`WebSocketLink` takes the same policy and pins
-/// each WebSocket connect the same way, via [createPinnedHttpClient]): it accepts only in-scope hosts whose leaf
+/// independent of [isEnabled]: it accepts only in-scope hosts whose leaf
 /// matches a pinned fingerprint, so redirects to other hosts fail closed.
+/// `WebSocketLink` takes the same policy and pins each WebSocket connect the
+/// same way, via [createPinnedHttpClient]; a `ws://` URL for a pinned host
+/// throws instead of connecting.
 class SslPinning {
   /// Creates a pinning policy.
   ///
@@ -194,6 +199,19 @@ class PinnedHttpClientAdapter implements HttpClientAdapter {
   ) async {
     if (!pinning.isEnabled || !pinning._isPinnedHost(options.uri.host)) {
       return defaultAdapter.fetch(options, requestStream, cancelFuture);
+    }
+    if (options.uri.scheme != 'https') {
+      // Cleartext has no handshake to pin; fail before any bytes are sent.
+      final message =
+          'Host ${options.uri.host} is pinned but the URL is cleartext '
+          '(${options.uri.scheme}); use https:// or disable pinning via '
+          'enabled().';
+      throw DioException(
+        requestOptions: options,
+        type: DioExceptionType.badCertificate,
+        error: StateError(message),
+        message: message,
+      );
     }
     try {
       return await pinnedAdapter.fetch(options, requestStream, cancelFuture);

@@ -1,7 +1,9 @@
 name: Publish mk_graphql_inspector to pub.dev
 
-# NOTE: mk_graphql 1.7.0 must be published to pub.dev before this package can
-# be published (the dependency mk_graphql ^1.7.0 must resolve).
+# NOTE: the mk_graphql version this package requires must be published to
+# pub.dev first. The `validate-version` job waits (up to ~10 minutes) for it
+# and fails if it never appears. `scripts/release.sh all` does not tag this
+# package; tag it explicitly after mk_graphql is live.
 # Tag format: mk_graphql_inspector-v<version>, e.g. mk_graphql_inspector-v0.1.0
 #             (pre-releases: mk_graphql_inspector-v0.2.0-beta.1)
 # On pub.dev (package admin > Automated publishing > GitHub Actions):
@@ -39,6 +41,28 @@ jobs:
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      # Gate: the inspector resolves mk_graphql from pub.dev, so wait until the
+      # version its pubspec requires has been published.
+      - name: Wait for required mk_graphql on pub.dev
+        run: |
+          REQUIRED="$(grep -E '^[[:space:]]+mk_graphql:' "$PACKAGE_DIR/pubspec.yaml" | head -1 | sed -E 's/.*:[[:space:]]*\^?([0-9][^[:space:]#]*).*/\1/')"
+          if [ -z "$REQUIRED" ]; then
+            echo "Could not read the mk_graphql constraint from $PACKAGE_DIR/pubspec.yaml"
+            exit 1
+          fi
+          echo "Waiting for mk_graphql $REQUIRED on pub.dev"
+          for attempt in $(seq 1 20); do
+            if curl -fsS https://pub.dev/api/packages/mk_graphql \
+              | jq -e --arg v "$REQUIRED" '[.versions[].version] | index($v)' >/dev/null; then
+              echo "mk_graphql $REQUIRED is published."
+              exit 0
+            fi
+            echo "Attempt $attempt/20: not available yet, retrying in 30s"
+            sleep 30
+          done
+          echo "mk_graphql $REQUIRED never appeared on pub.dev. Publish mk_graphql first (tag mk_graphql-v$REQUIRED), then re-run this workflow."
+          exit 1
 
   # 2. Verify before publishing
   test:

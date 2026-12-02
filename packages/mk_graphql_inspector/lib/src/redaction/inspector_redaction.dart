@@ -334,7 +334,7 @@ class InspectorRedaction {
     }
     final c = s.codeUnitAt(q);
     if (_isQuote(c)) {
-      final close = s.indexOf(String.fromCharCode(c), q + 1);
+      final close = _closingQuote(s, q + 1, c, skipEscapes: !escaped);
       final end = close < 0 ? n : close;
       final bs = escaped ? String.fromCharCode(0x5c) : '';
       out
@@ -367,6 +367,31 @@ class InspectorRedaction {
     }
     out.write(mask);
     return e;
+  }
+
+  // Index of the quote [quote] closing a value that starts at [from], or -1.
+  // With [skipEscapes], a backslash escapes the next character (so `\"` does
+  // not close the value); a trailing lone backslash just ends the scan.
+  // Single pass, linear time.
+  static int _closingQuote(
+    String s,
+    int from,
+    int quote, {
+    required bool skipEscapes,
+  }) {
+    if (!skipEscapes) return s.indexOf(String.fromCharCode(quote), from);
+    final n = s.length;
+    var i = from;
+    while (i < n) {
+      final ch = s.codeUnitAt(i);
+      if (ch == 0x5c) {
+        i += 2;
+        continue;
+      }
+      if (ch == quote) return i;
+      i++;
+    }
+    return -1;
   }
 
   static int _firstToken(String s, int from) {

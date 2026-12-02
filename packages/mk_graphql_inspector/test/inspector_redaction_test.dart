@@ -14,6 +14,44 @@ class _Opaque {
 void main() {
   const r = InspectorRedaction();
 
+  group('text quoted values with escapes', () {
+    test('escaped quote inside the value does not leak the tail', () {
+      final out = r.text(r'{"password":"ab\"cd"}');
+      expect(out, isNot(contains('ab')));
+      expect(out, isNot(contains('cd')));
+      expect(out, r'{"password":"***"}');
+    });
+
+    test('unescaped form still masks the whole value', () {
+      expect(r.text('{"password":"abcd","x":1}'), '{"password":"***","x":1}');
+    });
+
+    test('value ending in an escaped backslash closes correctly', () {
+      final out = r.text(r'{"password":"ab\\","x":1}');
+      expect(out, r'{"password":"***","x":1}');
+    });
+
+    test('unterminated quote is masked to the end', () {
+      final out = r.text('{"password":"abcd');
+      expect(out, isNot(contains('abcd')));
+      expect(out, endsWith(r.mask));
+    });
+
+    test('trailing lone backslash does not throw', () {
+      final out = r.text(r'{"password":"abc\');
+      expect(out, isNot(contains('abc')));
+    });
+
+    test('1 MB adversarial input stays fast', () {
+      final input = '{"password":"${r'\"' * 500000}';
+      final sw = Stopwatch()..start();
+      final out = r.text(input, maxLength: null);
+      sw.stop();
+      expect(out, isNot(contains(r'\"\"')));
+      expect(sw.elapsedMilliseconds, lessThan(3000));
+    });
+  });
+
   group('text maxLength', () {
     test('null never truncates a huge scrubbed string', () {
       final input = 'x' * 100000 + ' Bearer abc';

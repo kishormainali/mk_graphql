@@ -290,6 +290,12 @@ class GraphQLClient {
 
     /// Logger Options
     LoggerOptions loggerOptions = const LoggerOptions(),
+
+    /// Extra [Link]s run in list order after the auth and `__typename` links
+    /// and before the logger and the transport. They see the final document
+    /// (with `__typename`) and the resolved auth context, and may observe,
+    /// modify or short-circuit a request before it reaches the network.
+    List<Link> interceptors = const [],
   }) {
     // Resolved once, here, and threaded through as a single non-null Dio —
     // AuthLink's own refresh requests must share this exact instance (same
@@ -341,6 +347,7 @@ class GraphQLClient {
             ? _sessionCoordinator
             : null,
         addTypename: addTypename,
+        interceptors: interceptors,
       ),
     );
   }
@@ -373,6 +380,7 @@ class GraphQLClient {
     RetryOptions? defaultRetry,
     int? maxConcurrentBackgroundRefetches,
     LoggerOptions loggerOptions = const LoggerOptions(),
+    List<Link> interceptors = const [],
   }) async {
     final resolvedCache = await (cache ?? InMemoryCache());
     return GraphQLClient(
@@ -399,6 +407,7 @@ class GraphQLClient {
       defaultRetry: defaultRetry,
       maxConcurrentBackgroundRefetches: maxConcurrentBackgroundRefetches,
       loggerOptions: loggerOptions,
+      interceptors: interceptors,
     );
   }
 
@@ -625,6 +634,7 @@ class GraphQLClient {
     Duration? refreshTimeout,
     RefreshCoordinator? refreshCoordinator,
     bool addTypename = true,
+    List<Link> interceptors = const [],
   }) {
     final dioInstance = dio;
     final links = <Link>[];
@@ -655,13 +665,18 @@ class GraphQLClient {
       links.add(const TypenameLink());
     }
 
-    // 3. LoggerLink placed AFTER AuthLink and TypenameLink:
+    // 3. User interceptors, after AuthLink and TypenameLink so they see the
+    //    final document and auth context, and before LoggerLink and the
+    //    transport so they can observe, modify or short-circuit the request.
+    links.addAll(interceptors);
+
+    // 4. LoggerLink placed AFTER AuthLink, TypenameLink and interceptors:
     //    - logs exact document with __typename
     //    - logs headers with Authorization
     //    - logs 401 responses and subsequent token refresh retries
     links.add(LoggerLink(options: loggerOptions));
 
-    // 4. Terminating links
+    // 5. Terminating links
     final dioLink = DioLink(
       url,
       client: dioInstance,

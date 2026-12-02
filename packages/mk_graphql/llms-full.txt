@@ -15,7 +15,7 @@ Companion package (optional, recommended): `mk_graphql_generator` — a `build_r
 dependencies:
   flutter:
     sdk: flutter
-  mk_graphql: ^1.6.0
+  mk_graphql: ^1.7.0
   # Needed by generated code
   freezed_annotation: ^3.1.0
   json_annotation: ^4.12.0

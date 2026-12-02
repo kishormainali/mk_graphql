@@ -12,7 +12,7 @@ Add runtime dependencies and builder dev dependencies to your `pubspec.yaml`:
 dependencies:
   flutter:
     sdk: flutter
-  mk_graphql: ^1.6.0
+  mk_graphql: ^1.7.0
   freezed_annotation: ^3.1.0
   json_annotation: ^4.12.0
 

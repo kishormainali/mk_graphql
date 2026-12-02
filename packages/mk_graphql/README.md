@@ -38,7 +38,7 @@ Add `mk_graphql` to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  mk_graphql: ^1.6.0
+  mk_graphql: ^1.7.0
 ```
 
 Then run:

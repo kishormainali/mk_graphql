@@ -20,6 +20,8 @@ This repository is a monorepo with two published packages:
 - [Client, Requests & Responses](mk_graphql/client-and-requests.md) — `GraphQLClient` API, `FetchPolicy`, `ErrorPolicy`, `GraphQLRequest`, `GraphQLResponse`, and `ValidationException`.
 - [Authentication & Token Storage](mk_graphql/authentication.md) — `TokenPair`, `TokenStorage.i`, silent token refresh, login/logout/revoke listeners, and how `GraphQLClient` manages the session.
 - [Link Pipeline](mk_graphql/links.md) — how `AuthLink`, `TypenameLink`, `LoggerLink`, and transport links (`DioLink`, `HttpLink`, `SseLink`, `WebSocketLink`, `BatchLink`) compose.
+- [SSL Pinning](mk_graphql/ssl-pinning.md) — pin the server's leaf certificate by SHA-256 fingerprint for HTTP, SSE and WebSocket traffic, with a runtime kill switch.
+- [Debug Proxy](mk_graphql/debug-proxy.md) — route traffic through HTTP Toolkit, Charles or mitmproxy during development, with a release-build guard.
 - [Caching](mk_graphql/caching.md) — normalized in-memory cache, deterministic canonical key sorting, optimistic responses, `watchQuery`.
 - [Pagination](mk_graphql/pagination.md) — automatic list and Relay connection merging with `client.fetchMore` / `req.fetchMore`, and reactive `GraphQLPaginator`.
 

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:hive_ce_flutter/hive_ce_flutter.dart';
 import 'package:mk_graphql/mk_graphql.dart';
+import 'package:mk_graphql_inspector/mk_graphql_inspector.dart';
 
 import 'di/injection.dart';
 import 'router/app_router.dart';
@@ -79,6 +80,13 @@ class _AniListAppState extends State<AniListApp> with WidgetsBindingObserver {
         ),
       ),
       routerConfig: _appRouter.config(),
+      // The builder sits above the Navigator, so the overlay needs the root
+      // navigator key to open the inspector's list page.
+      builder: (context, child) => InspectorOverlay(
+        inspector: getIt<MkGraphQLInspector>(),
+        navigatorKey: _appRouter.navigatorKey,
+        child: child ?? const SizedBox.shrink(),
+      ),
     );
   }
 }

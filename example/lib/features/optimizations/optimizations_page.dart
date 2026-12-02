@@ -223,6 +223,7 @@ class _OptimizationsPageState extends State<OptimizationsPage> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          const _InspectorFlagCard(),
           _Section(
             title: 'Request deduplication',
             description: 'Concurrent identical queries share a single '
@@ -474,6 +475,33 @@ class _Section extends StatelessWidget {
             const SizedBox(height: 12),
             child,
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Drives the traffic inspector's feature flag. In a real app this value
+/// would come from remote config per user; the switch stands in for that.
+class _InspectorFlagCard extends StatelessWidget {
+  const _InspectorFlagCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final flag = getIt<ValueNotifier<bool>>();
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: ValueListenableBuilder<bool>(
+        valueListenable: flag,
+        builder: (context, enabled, _) => SwitchListTile(
+          value: enabled,
+          onChanged: (v) => flag.value = v,
+          title: const Text('Enable traffic inspector (feature flag)'),
+          subtitle: const Text(
+            'Stands in for a remote-config value evaluated per user. When '
+            'on, a floating button opens the recorded GraphQL calls; '
+            'turning it off discards them.',
+          ),
         ),
       ),
     );

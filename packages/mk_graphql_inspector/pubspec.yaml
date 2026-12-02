@@ -21,6 +21,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # 1.7.0 is the first release with GraphQLClient(interceptors:), which
+  # InspectorLink relies on.
   mk_graphql: ^1.7.0
   gql: ^1.0.1
   gql_exec: ^1.0.0+1

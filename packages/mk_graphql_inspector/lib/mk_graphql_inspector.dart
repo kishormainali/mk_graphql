@@ -1,6 +1,14 @@
 /// In-app GraphQL traffic inspector for `mk_graphql`.
 ///
-/// Under development: the public API is added in later releases.
+/// A link records every operation that reaches the `mk_graphql` pipeline into
+/// a bounded, memory-only store, with secrets masked at capture time. A
+/// floating overlay opens a list and detail UI with search, filters and
+/// cURL/JSON export. Recording is driven by a runtime feature flag.
+///
+/// Quick start: create a `MkGraphQLInspector` with an `enabled` flag, pass
+/// `inspector.link` to `GraphQLClient(interceptors: [...])`, and wrap the app
+/// in an `InspectorOverlay` (for example through `MaterialApp.builder`). See
+/// the package README for a complete example.
 library;
 
 export 'src/model/inspected_call.dart';

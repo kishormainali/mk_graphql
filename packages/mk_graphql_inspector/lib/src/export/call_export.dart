@@ -55,9 +55,9 @@ String toCurl(
 }) {
   final args = <String>[
     "curl -X POST ${_sh(
-      // maxLength beyond the input length: scrubbing never lengthens text,
-      // so truncation can't trigger and corrupt the URL.
-      redaction.text(endpoint, maxLength: endpoint.length + 64),
+      // No truncation: a cut URL would silently yield a wrong cURL, and
+      // scrubbing can lengthen text (e.g. `token=` becomes `token=***`).
+      redaction.text(endpoint, maxLength: null),
     )}",
   ];
   var hasContentType = false;

@@ -133,6 +133,23 @@ void main() {
       expect(curl, contains('&page=2&tail=$tail\''));
     });
 
+    test('empty and short sensitive values that grow are not truncated', () {
+      final empty = 'https://a.test/?${List.filled(40, 'token=').join('&')}';
+      final out1 = toCurl(_call(), endpoint: empty);
+      expect(out1, isNot(contains('truncated')));
+      expect('token=***'.allMatches(out1).length, 40);
+
+      final short =
+          'https://a.test/p?${List.generate(60, (i) => 'token=a&k$i=v$i').join('&')}';
+      final out2 = toCurl(_call(), endpoint: short);
+      expect(out2, isNot(contains('truncated')));
+      expect('token=***'.allMatches(out2).length, 60);
+      expect(out2, isNot(contains('token=a')));
+      for (var i = 0; i < 60; i++) {
+        expect(out2, contains('&k$i=v$i'));
+      }
+    });
+
     test('control characters in header values become spaces', () {
       final curl = toCurl(
         _call(headers: {'X-A': 'a\r\nb\u0000c\u007fd'}),

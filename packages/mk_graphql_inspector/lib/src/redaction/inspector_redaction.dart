@@ -175,7 +175,9 @@ class InspectorRedaction {
   static bool _isQuote(int c) => c == 0x22 || c == 0x27;
 
   /// Scrubs free-form text (exception messages, error strings) of secrets
-  /// and truncates it to [maxLength].
+  /// and truncates it to [maxLength] (default 1000). A null [maxLength]
+  /// disables truncation entirely (scrubbing only); note scrubbing can
+  /// lengthen text, since masks may be longer than the values they replace.
   ///
   /// Masks `Bearer`/`Basic` credentials, `key=value` / `key: value` / quoted
   /// JSON-style pairs whose key matches [keyFragments] (or is one of
@@ -184,10 +186,10 @@ class InspectorRedaction {
   /// Truncation happens after scrubbing, so a secret never partially
   /// survives a cut. Runs in linear time and never throws; on failure it
   /// returns [textUnavailable].
-  String text(String input, {int maxLength = 1000}) {
+  String text(String input, {int? maxLength = 1000}) {
     try {
       final scrubbed = _scrubText(input);
-      if (scrubbed.length <= maxLength) return scrubbed;
+      if (maxLength == null || scrubbed.length <= maxLength) return scrubbed;
       var cut = maxLength < 0 ? 0 : maxLength;
       if (cut > 0 && (scrubbed.codeUnitAt(cut - 1) & 0xfc00) == 0xd800) {
         cut--;

@@ -14,6 +14,22 @@ class _Opaque {
 void main() {
   const r = InspectorRedaction();
 
+  group('text maxLength', () {
+    test('null never truncates a huge scrubbed string', () {
+      final input = 'x' * 100000 + ' Bearer abc';
+      final out = r.text(input, maxLength: null);
+      expect(out.length, greaterThan(100000));
+      expect(out, isNot(contains(InspectorRedaction.truncationMarker)));
+      expect(out, isNot(contains('abc')));
+    });
+
+    test('default still truncates at 1000', () {
+      final out = r.text('y' * 5000);
+      expect(out, endsWith(InspectorRedaction.truncationMarker));
+      expect(out.length, 1000 + InspectorRedaction.truncationMarker.length);
+    });
+  });
+
   group('text', () {
     test('masks Bearer and Basic credentials', () {
       final out = r.text('Authorization: Bearer abc.def GET x Basic dXNlcjpw');

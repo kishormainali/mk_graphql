@@ -20,7 +20,8 @@ import 'package:meta/meta.dart';
 /// original adapter's `createHttpClient` (proxy, timeouts, user agent,
 /// connection limits, ...) are NOT mirrored to it; repeat them through
 /// `configurePinnedClient` in [applyTo]. The pinned client is strict and
-/// independent of [isEnabled]: it accepts only in-scope hosts whose leaf
+/// independent of [isEnabled] (`WebSocketLink` takes the same policy and pins
+/// each WebSocket connect the same way, via [createPinnedHttpClient]): it accepts only in-scope hosts whose leaf
 /// matches a pinned fingerprint, so redirects to other hosts fail closed.
 class SslPinning {
   /// Creates a pinning policy.
@@ -121,6 +122,10 @@ class SslPinning {
 
   bool _isPinnedHost(String host) =>
       _allowedHosts == null || _allowedHosts.contains(_normalizeHost(host));
+
+  /// Whether [host] is in this policy's pin scope (ignores [isEnabled]).
+  @internal
+  bool pinsHost(String host) => _isPinnedHost(host);
 
   /// Replaces [dio]'s adapter with a [PinnedHttpClientAdapter] wrapping the
   /// current [IOHttpClientAdapter].

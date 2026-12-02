@@ -4,13 +4,17 @@ import 'dart:math';
 
 import 'package:gql_exec/gql_exec.dart';
 import 'package:gql_link/gql_link.dart';
+import 'package:meta/meta.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../../core/backoff.dart';
 import '../../core/connection_status.dart';
 import '../../core/document_print_cache.dart';
 import '../../core/error.dart' show RevokeTokenException;
+import '../../security/debug_proxy.dart';
+import '../../security/ssl_pinning.dart';
 import 'dio_link.dart' show DioLinkCancelTokenContextEntry;
+import 'websocket_connector.dart';
 
 typedef WebSocketPayloadCallback = FutureOr<dynamic> Function();
 
@@ -20,6 +24,27 @@ typedef WebSocketPayloadCallback = FutureOr<dynamic> Function();
 /// and legacy `subscriptions-transport-ws` specification.
 class WebSocketLink extends Link implements ConnectionStatusSource {
   final String url;
+
+  /// Certificate pinning applied to each connection (handshake-time check)
+  /// when enabled and the host is in its pin scope. Not supported on web.
+  final SslPinning? sslPinning;
+
+  /// Development proxy used for each connection. Proxied TLS to a pinned host
+  /// is rejected by [sslPinning], by design. Not supported on web.
+  final DebugProxy? debugProxy;
+
+  /// Test seam: receives the per-connect `HttpClient`.
+  @visibleForTesting
+  static void Function(Object client)? onClientCreated;
+
+  void Function()? _releaseClient;
+
+  void _release() {
+    final release = _releaseClient;
+    _releaseClient = null;
+    release?.call();
+  }
+
   final dynamic initialPayload;
   final Iterable<String> subprotocols;
 
@@ -171,6 +196,8 @@ class WebSocketLink extends Link implements ConnectionStatusSource {
 
   WebSocketLink(
     this.url, {
+    this.sslPinning,
+    this.debugProxy,
     this.initialPayload,
     this.subprotocols = const ['graphql-transport-ws', 'graphql-ws'],
     this.reconnectInterval = const Duration(seconds: 3),
@@ -242,10 +269,19 @@ class WebSocketLink extends Link implements ConnectionStatusSource {
           SubscriptionConnectionStatus.reconnecting) {
         _report(SubscriptionConnectionStatus.connecting);
       }
-      _channel = WebSocketChannel.connect(
+      _release();
+      final connection = connectWebSocket(
         Uri.parse(url),
         protocols: subprotocols,
+        sslPinning: sslPinning,
+        debugProxy: debugProxy,
+        onClientCreated: onClientCreated,
       );
+      // A failed handshake is reported through the stream; observing `ready`
+      // here keeps its error from also surfacing as an unhandled one.
+      connection.channel.ready.ignore();
+      _channel = connection.channel;
+      _releaseClient = connection.release;
       _connectedPayload = payload;
       _sentIds.clear();
 
@@ -333,6 +369,7 @@ class WebSocketLink extends Link implements ConnectionStatusSource {
             .timeout(const Duration(seconds: 2));
       } catch (_) {}
     }
+    _release();
   }
 
   void _startTimers() {
@@ -532,6 +569,7 @@ class WebSocketLink extends Link implements ConnectionStatusSource {
     _stopTimers();
     if (_ack?.isCompleted == false) _ack!.complete(false);
     _channel = null;
+    _release();
     if (_fatalCloseCodes.contains(closeCode)) {
       _failAll(
         ServerException(

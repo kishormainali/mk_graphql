@@ -301,14 +301,15 @@ class GraphQLClient {
     List<Link> interceptors = const [],
 
     /// Certificate pinning for the HTTP transport (queries, mutations, SSE,
-    /// token refresh). Applied to the resolved [dio] BEFORE [debugProxy], and
+    /// token refresh) and for the WebSocket connection built from [wsUrl]. Applied to the resolved [dio] BEFORE [debugProxy], and
     /// it MUTATES that instance: its adapter is replaced with a
     /// [PinnedHttpClientAdapter], so a caller-supplied [dio] is changed and
     /// throws [StateError] if it is already pinned or has no IO adapter.
     /// When the policy's `allowedHosts` is `null`, only the hosts of [url],
     /// [wsUrl] and [sseUrl] are pinned; otherwise `allowedHosts` is used as
-    /// given. WebSocket connections are not covered yet. Pinning rejects a
-    /// re-signing [debugProxy] for pinned hosts by design; share one flag
+    /// given. WebSocket connections are pinned at handshake time, per connect,
+    /// when enabled and the host is in scope; a [subscriptionLink] you supply
+    /// yourself is not touched. Pinning rejects a re-signing [debugProxy] for pinned hosts by design; share one flag
     /// (`enabled: () => !proxying`) between the two. Not supported on web
     /// (throws [UnsupportedError]).
     SslPinning? sslPinning,
@@ -316,7 +317,8 @@ class GraphQLClient {
     /// Routes HTTP traffic through a development proxy (HTTP Toolkit,
     /// Charles, ...). Applied to the resolved [dio] AFTER [sslPinning], and
     /// it MUTATES that instance's adapter(s), including a caller-supplied
-    /// [dio]. WebSocket connections are not proxied yet. TLS the proxy
+    /// [dio]. The [wsUrl] WebSocket connection is proxied too (not a
+    /// caller-supplied [subscriptionLink]). TLS the proxy
     /// re-signs fails [sslPinning] for pinned hosts; see there. Not supported
     /// on web (throws [UnsupportedError]).
     DebugProxy? debugProxy,
@@ -337,14 +339,10 @@ class GraphQLClient {
     final dioInstance = dio ?? Dio();
 
     // Order matters: pin first, then proxy, so both routes are proxied.
-    if (sslPinning != null) {
-      (sslPinning.pinsAllHosts
-              ? sslPinning.withAllowedHosts(
-                  _endpointHosts([url, wsUrl, sseUrl]),
-                )
-              : sslPinning)
-          .applyTo(dioInstance);
-    }
+    final effectivePinning = sslPinning == null || !sslPinning.pinsAllHosts
+        ? sslPinning
+        : sslPinning.withAllowedHosts(_endpointHosts([url, wsUrl, sseUrl]));
+    effectivePinning?.applyTo(dioInstance);
     debugProxy?.applyTo(dioInstance);
 
     final resolvedCallbacks = _resolveAuthCallbacks(
@@ -385,6 +383,8 @@ class GraphQLClient {
             : null,
         addTypename: addTypename,
         interceptors: interceptors,
+        sslPinning: effectivePinning,
+        debugProxy: debugProxy,
       ),
     );
   }
@@ -708,6 +708,8 @@ class GraphQLClient {
     RefreshCoordinator? refreshCoordinator,
     bool addTypename = true,
     List<Link> interceptors = const [],
+    SslPinning? sslPinning,
+    DebugProxy? debugProxy,
   }) {
     final dioInstance = dio;
     final links = <Link>[];
@@ -761,6 +763,8 @@ class GraphQLClient {
         (wsUrl != null
             ? WebSocketLink(
                 wsUrl,
+                sslPinning: sslPinning,
+                debugProxy: debugProxy,
                 // Same expiry check + single-flight refresh as HTTP requests,
                 // re-run on every (re)connect so a stale token isn't resent.
                 initialPayload: accessTokenHeader != null

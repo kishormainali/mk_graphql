@@ -15,7 +15,8 @@ import 'ssl_pinning.dart';
 /// * [SslPinning] will (intentionally) reject proxied TLS for pinned hosts.
 ///   Share one flag between the two (`enabled: () => !debugProxy`) or disable
 ///   pinning while proxying.
-/// * WebSocket traffic is not proxied by this class.
+/// * `GraphQLClient` also proxies its own WebSocket link (`WebSocketLink`
+///   `debugProxy:`); `applyTo` itself only touches the [Dio] adapters.
 /// * Supported order: apply [SslPinning] first, then [DebugProxy], so both the
 ///   pinned and the default route are proxied. Applying the proxy first and
 ///   pinning afterwards is not supported (the pinned route would be direct).

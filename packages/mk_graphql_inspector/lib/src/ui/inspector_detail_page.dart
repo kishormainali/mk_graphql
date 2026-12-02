@@ -4,10 +4,12 @@
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:gql/ast.dart' show OperationType;
 
 import '../export/call_export.dart';
 import '../mk_graphql_inspector.dart';
 import '../model/inspected_call.dart';
+import 'inspector_scope.dart';
 import 'ui_helpers.dart';
 
 /// Shows one [InspectedCall] in Overview / Request / Response tabs.
@@ -39,6 +41,12 @@ class InspectorDetailPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return InspectorScope(
+      child: ScaffoldMessenger(child: Builder(builder: _buildPage)),
+    );
+  }
+
+  Widget _buildPage(BuildContext context) {
     return DefaultTabController(
       length: 3,
       child: Scaffold(
@@ -211,7 +219,7 @@ class _Response extends StatelessWidget {
             ? const Text('none')
             : CodeText(prettyJson(call.errors)),
       ),
-      if (isSub || call.operationType.name == 'subscription')
+      if (isSub || call.operationType == OperationType.subscription)
         _Section(
           'Events (${call.events.length})',
           call.events.isEmpty

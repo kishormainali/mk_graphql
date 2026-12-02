@@ -8,6 +8,7 @@ import 'package:gql/ast.dart' show OperationType;
 import '../mk_graphql_inspector.dart';
 import '../model/inspected_call.dart';
 import 'inspector_detail_page.dart';
+import 'inspector_scope.dart';
 import 'ui_helpers.dart';
 
 enum _StatusFilter { ok, error, pending }
@@ -56,86 +57,88 @@ class _InspectorListPageState extends State<InspectorListPage> {
   @override
   Widget build(BuildContext context) {
     final inspector = widget.inspector;
-    return ListenableBuilder(
-      listenable: Listenable.merge([
-        inspector.store,
-        inspector.enabledListenable,
-      ]),
-      builder: (context, _) {
-        final enabled = inspector.isEnabled;
-        final all = enabled ? inspector.store.calls : const <InspectedCall>[];
-        final calls = all.where(_matches).toList();
-        return Scaffold(
-          appBar: AppBar(
-            title: const Text('Inspector'),
-            actions: [
-              IconButton(
-                tooltip: 'Clear',
-                icon: const Icon(Icons.delete_outline),
-                onPressed: inspector.store.clear,
-              ),
-            ],
-          ),
-          body: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                child: TextField(
-                  key: const Key('inspector-search'),
-                  decoration: const InputDecoration(
-                    hintText: 'Search by operation name',
-                    prefixIcon: Icon(Icons.search),
-                    isDense: true,
-                    border: OutlineInputBorder(),
+    return InspectorScope(
+      child: ListenableBuilder(
+        listenable: Listenable.merge([
+          inspector.store,
+          inspector.enabledListenable,
+        ]),
+        builder: (context, _) {
+          final enabled = inspector.isEnabled;
+          final all = enabled ? inspector.store.calls : const <InspectedCall>[];
+          final calls = all.where(_matches).toList();
+          return Scaffold(
+            appBar: AppBar(
+              title: const Text('Inspector'),
+              actions: [
+                IconButton(
+                  tooltip: 'Clear',
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: inspector.store.clear,
+                ),
+              ],
+            ),
+            body: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                  child: TextField(
+                    key: const Key('inspector-search'),
+                    decoration: const InputDecoration(
+                      hintText: 'Search by operation name',
+                      prefixIcon: Icon(Icons.search),
+                      isDense: true,
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (v) => setState(() => _query = v.trim()),
                   ),
-                  onChanged: (v) => setState(() => _query = v.trim()),
                 ),
-              ),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Row(
-                  children: [
-                    for (final t in OperationType.values)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: FilterChip(
-                          label: Text(t.name),
-                          selected: _types.contains(t),
-                          onSelected: (on) => _toggle(_types, t, on),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Row(
+                    children: [
+                      for (final t in OperationType.values)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: FilterChip(
+                            label: Text(t.name),
+                            selected: _types.contains(t),
+                            onSelected: (on) => _toggle(_types, t, on),
+                          ),
                         ),
-                      ),
-                    for (final s in _StatusFilter.values)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: FilterChip(
-                          label: Text(s.name),
-                          selected: _statuses.contains(s),
-                          onSelected: (on) => _toggle(_statuses, s, on),
+                      for (final s in _StatusFilter.values)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: FilterChip(
+                            label: Text(s.name),
+                            selected: _statuses.contains(s),
+                            onSelected: (on) => _toggle(_statuses, s, on),
+                          ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              Expanded(
-                child: calls.isEmpty
-                    ? Center(
-                        child: Text(
-                          enabled
-                              ? 'No requests recorded'
-                              : 'Inspector is disabled',
+                Expanded(
+                  child: calls.isEmpty
+                      ? Center(
+                          child: Text(
+                            enabled
+                                ? 'No requests recorded'
+                                : 'Inspector is disabled',
+                          ),
+                        )
+                      : ListView.builder(
+                          itemCount: calls.length,
+                          itemBuilder: (context, i) =>
+                              _CallTile(inspector: inspector, call: calls[i]),
                         ),
-                      )
-                    : ListView.builder(
-                        itemCount: calls.length,
-                        itemBuilder: (context, i) =>
-                            _CallTile(inspector: inspector, call: calls[i]),
-                      ),
-              ),
-            ],
-          ),
-        );
-      },
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 }

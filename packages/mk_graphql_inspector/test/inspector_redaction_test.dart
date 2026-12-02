@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -36,9 +38,9 @@ void main() {
 
     test('custom names and mask honored', () {
       const c = InspectorRedaction(headerNames: {'x-key'}, mask: '[hidden]');
-      expect(c.headers({'X-Key': '1', 'Authorization': 'a'}), {
+      expect(c.headers({'X-Key': '1', 'Accept': 'a'}), {
         'X-Key': '[hidden]',
-        'Authorization': 'a',
+        'Accept': 'a',
       });
     });
   });
@@ -148,7 +150,7 @@ void main() {
       expect(r.document(doc), doc);
     });
 
-    test('unparsable document does not throw and masks', () {
+    test('unterminated document still masks the literal', () {
       final out = r.document('mutation { login(password: "x" ');
       expect(out, isNot(contains('"x"')));
       expect(out, contains('password: "***"'));
@@ -162,6 +164,172 @@ void main() {
     test('no secrets returns original string', () {
       const doc = '{  user(id: 1)   { name } }';
       expect(r.document(doc), doc);
+    });
+  });
+
+  group('fix round 1', () {
+    test('header names use fragments and normalisation', () {
+      final out = r.headers({
+        'Proxy-Authorization': 'a',
+        'X-Auth-Token': 'b',
+        'X-CSRF-Token': 'c',
+        'X-Api-Key': 'd',
+        'x_api_key': 'e',
+        'Content-Type': 'application/json',
+      });
+      expect(out['Proxy-Authorization'], '***');
+      expect(out['X-Auth-Token'], '***');
+      expect(out['X-CSRF-Token'], '***');
+      expect(out['X-Api-Key'], '***');
+      expect(out['x_api_key'], '***');
+      expect(out['Content-Type'], 'application/json');
+    });
+
+    test('json key normalisation', () {
+      expect(r.json({'api-key': 'a', 'API_KEY': 'b', 'accessToken': 'c'}), {
+        'api-key': '***',
+        'API_KEY': '***',
+        'accessToken': '***',
+      });
+    });
+
+    test('sets, lazy iterables, entries and MapEntry are masked', () {
+      final m = {'token': 't', 'ok': 1};
+      expect(
+        r.json({
+          {'password': 'p'},
+        }),
+        [
+          {'password': '***'},
+        ],
+      );
+      expect(r.json(m.values), ['t', 1]);
+      expect(r.json(m.entries), [
+        {'token': '***'},
+        {'ok': 1},
+      ]);
+      expect(r.json([1, 2].map((e) => {'secret': e})), [
+        {'secret': '***'},
+        {'secret': '***'},
+      ]);
+      expect(
+        r.json([
+          [
+            {'token': 'x'},
+          ],
+        ]),
+        [
+          [
+            {'token': '***'},
+          ],
+        ],
+      );
+      expect(r.json(const MapEntry('token', 'x')), {'token': '***'});
+    });
+
+    test('3-way fan-out cycle completes quickly with placeholders', () {
+      final m = <String, Object?>{};
+      m['a'] = m;
+      m['b'] = m;
+      m['c'] = m;
+      final sw = Stopwatch()..start();
+      final out = r.json(m) as Map;
+      expect(sw.elapsedMilliseconds, lessThan(2000));
+      expect(out['a'], '<cycle>');
+    });
+
+    test('very wide map completes quickly and is size capped', () {
+      final wide = {for (var i = 0; i < 200000; i++) 'k$i': i};
+      final sw = Stopwatch()..start();
+      final out = r.json(wide) as Map;
+      expect(sw.elapsedMilliseconds, lessThan(3000));
+      expect(out.values.contains('<size limit exceeded>'), isTrue);
+    });
+
+    test('depth cap', () {
+      Object? deep = 'leaf';
+      for (var i = 0; i < 40; i++) {
+        deep = [deep];
+      }
+      expect(jsonEncode(r.json(deep)), contains('max depth'));
+    });
+
+    test('non-finite doubles are encodable', () {
+      final out = r.json([double.nan, double.infinity, 1.5]);
+      expect(out, ['NaN', 'Infinity', 1.5]);
+      expect(() => jsonEncode(out), returnsNormally);
+    });
+
+    test('mask with quote/backslash keeps document valid', () {
+      const c = InspectorRedaction(mask: r'a"b\c');
+      final out = c.document('{ f(password: "x") }');
+      expect(out, r'{ f(password: "a\"b\\c") }');
+    });
+
+    test('variable definition defaults are masked', () {
+      final out = r.document(
+        r'query($password: String = "hunter2", $tokenList: [String!]! = ["a"], '
+        r'$token: String! = "x", $limit: Int = 5) { f }',
+      );
+      expect(out, isNot(contains('hunter2')));
+      expect(out, isNot(contains('"a"')));
+      expect(out, contains(r'$password: String = "***"'));
+      expect(out, contains(r'$token: String! = "***"'));
+      expect(out, contains(r'$limit: Int = 5'));
+    });
+
+    test('sensitive list-typed variable default masked', () {
+      final out = r.document(r'query($tokens: [String!]! = ["a", "b"]) { f }');
+      expect(out, contains(r'$tokens: [String!]! = "***"'));
+    });
+
+    test('comment text is not an argument; comment before value masked', () {
+      const c = '# password: "x"\n{ f(a: 1) }';
+      expect(r.document(c), c);
+      final out = r.document('{ f(password: # c\n "x") }');
+      expect(out, isNot(contains('"x"')));
+      expect(out, contains('"***"'));
+    });
+
+    test('masked object containing } in a comment is fully masked', () {
+      final out = r.document('{ f(token: {a: 1 # }\n, b: "zz"}) }');
+      expect(out, isNot(contains('zz')));
+    });
+
+    test('aliases', () {
+      const doc = '{ pw: password  token: user { id } }';
+      expect(r.document(doc), doc);
+      expect(
+        r.document('{ token: user(password: "x") { id } }'),
+        '{ token: user(password: "***") { id } }',
+      );
+    });
+
+    test('directive arguments', () {
+      final out = r.document('{ f @auth(token: "x", scope: "s") }');
+      expect(out, '{ f @auth(token: "***", scope: "s") }');
+    });
+
+    test('number forms and lists', () {
+      final out = r.document(
+        '{ f(secret: -12, token: 1.5e10, password: [1, "a"], apiKey: 0.5) }',
+      );
+      expect(
+        out,
+        '{ f(secret: "***", token: "***", password: "***", apiKey: "***") }',
+      );
+    });
+
+    test('scanner never throws on random garbage', () {
+      final rnd = Random(7);
+      const chars = r'"\#${}[]():,!= tpasword\n"""';
+      for (var n = 0; n < 3000; n++) {
+        final doc = String.fromCharCodes([
+          for (var i = 0; i < rnd.nextInt(40); i++)
+            chars.codeUnitAt(rnd.nextInt(chars.length)),
+        ]);
+        expect(() => r.document('password: $doc token:$doc'), returnsNormally);
+      }
     });
   });
 }

@@ -15,6 +15,13 @@ import 'package:meta/meta.dart';
 /// request bytes (headers, auth tokens, body) are sent. Hosts that are not
 /// pinned, or every host while [isEnabled] is `false`, use the original
 /// adapter with normal trust. The switch is evaluated per request.
+///
+/// The pinned route uses its own [HttpClient]. Settings the app applied to the
+/// original adapter's `createHttpClient` (proxy, timeouts, user agent,
+/// connection limits, ...) are NOT mirrored to it; repeat them through
+/// `configurePinnedClient` in [applyTo]. The pinned client is strict and
+/// independent of [isEnabled]: it accepts only in-scope hosts whose leaf
+/// matches a pinned fingerprint, so redirects to other hosts fail closed.
 class SslPinning {
   /// Creates a pinning policy.
   ///
@@ -31,7 +38,7 @@ class SslPinning {
     Set<String>? allowedHosts,
   }) : _fingerprints = sha256Fingerprints.map(_normalize).toSet(),
        _enabled = enabled,
-       _allowedHosts = allowedHosts?.map((h) => h.toLowerCase()).toSet() {
+       _allowedHosts = allowedHosts?.map(_normalizeHost).toSet() {
     if (_fingerprints.isEmpty) {
       throw ArgumentError.value(
         sha256Fingerprints,
@@ -58,6 +65,14 @@ class SslPinning {
   static String _normalize(String f) =>
       f.replaceAll(RegExp(r'[:\s]'), '').toLowerCase();
 
+  static String _normalizeHost(String h) {
+    var host = h.trim().toLowerCase();
+    while (host.endsWith('.')) {
+      host = host.substring(0, host.length - 1);
+    }
+    return host;
+  }
+
   /// Whether pinning is currently enforced.
   bool get isEnabled => _enabled?.call() ?? true;
 
@@ -65,27 +80,31 @@ class SslPinning {
   bool accepts({required List<int> derCertificate, required String host}) {
     if (!isEnabled) return true;
     final hosts = _allowedHosts;
-    if (hosts != null && !hosts.contains(host.toLowerCase())) return true;
-    return _fingerprints.contains(sha256.convert(derCertificate).toString());
+    if (hosts != null && !hosts.contains(_normalizeHost(host))) return true;
+    return _matches(derCertificate);
   }
 
-  /// Creates an [HttpClient] that trusts only certificates accepted by this
-  /// policy.
+  bool _matches(List<int> der) =>
+      _fingerprints.contains(sha256.convert(der).toString());
+
+  /// Creates an [HttpClient] that trusts only the pinned leaf fingerprints.
   ///
   /// No roots are trusted, so every certificate reaches
-  /// `badCertificateCallback` during the handshake, where it is accepted only
-  /// when [accepts] returns `true`.
+  /// `badCertificateCallback` during the handshake. The callback is strict and
+  /// ignores [isEnabled]: it returns `true` only when the host is in the pin
+  /// scope AND the certificate's SHA-256 matches a pinned fingerprint. Any
+  /// other host (for example a redirect target) fails closed.
   HttpClient createPinnedHttpClient() {
     final client = HttpClient(
       context: SecurityContext(withTrustedRoots: false),
     );
     client.badCertificateCallback = (cert, host, port) =>
-        accepts(derCertificate: cert.der, host: host);
+        _isPinnedHost(host) && _matches(cert.der);
     return client;
   }
 
   bool _isPinnedHost(String host) =>
-      _allowedHosts == null || _allowedHosts.contains(host.toLowerCase());
+      _allowedHosts == null || _allowedHosts.contains(_normalizeHost(host));
 
   /// Replaces [dio]'s adapter with a [PinnedHttpClientAdapter] wrapping the
   /// current [IOHttpClientAdapter].
@@ -93,7 +112,15 @@ class SslPinning {
   /// Throws a [StateError] if the adapter is not an [IOHttpClientAdapter]
   /// (e.g. on web) or is already a [PinnedHttpClientAdapter], since pinning
   /// cannot be enforced (or must not be applied twice).
-  void applyTo(Dio dio) {
+  ///
+  /// Settings from the original adapter's `createHttpClient` are NOT mirrored
+  /// to the pinned route. [configurePinnedClient] is called on the pinned
+  /// [HttpClient] right after it is created, before use; repeat proxy,
+  /// timeout, user agent and similar settings there.
+  void applyTo(
+    Dio dio, {
+    void Function(HttpClient client)? configurePinnedClient,
+  }) {
     final adapter = dio.httpClientAdapter;
     if (adapter is PinnedHttpClientAdapter) {
       throw StateError('SslPinning is already applied to this Dio instance.');
@@ -104,18 +131,29 @@ class SslPinning {
         'found ${adapter.runtimeType}.',
       );
     }
-    dio.httpClientAdapter = PinnedHttpClientAdapter(this, adapter);
+    dio.httpClientAdapter = PinnedHttpClientAdapter(
+      this,
+      adapter,
+      configurePinnedClient: configurePinnedClient,
+    );
   }
 }
 
 /// Routes each request to a pinned adapter when pinning is enabled and the
 /// host is pinned, otherwise to the original adapter.
 class PinnedHttpClientAdapter implements HttpClientAdapter {
-  PinnedHttpClientAdapter(this.pinning, IOHttpClientAdapter original)
-    : defaultAdapter = original,
-      pinnedAdapter = IOHttpClientAdapter(
-        createHttpClient: pinning.createPinnedHttpClient,
-      );
+  PinnedHttpClientAdapter(
+    this.pinning,
+    IOHttpClientAdapter original, {
+    void Function(HttpClient client)? configurePinnedClient,
+  }) : defaultAdapter = original,
+       pinnedAdapter = IOHttpClientAdapter(
+         createHttpClient: () {
+           final client = pinning.createPinnedHttpClient();
+           configurePinnedClient?.call(client);
+           return client;
+         },
+       );
 
   final SslPinning pinning;
 
@@ -138,24 +176,28 @@ class PinnedHttpClientAdapter implements HttpClientAdapter {
     }
     try {
       return await pinnedAdapter.fetch(options, requestStream, cancelFuture);
-    } on DioException catch (e) {
-      if (_isTlsFailure(e.error)) {
-        throw DioException.badCertificate(
-          requestOptions: options,
-          error: e.error,
+    } on DioException catch (e, st) {
+      if (_isCertFailure(e.error)) {
+        Error.throwWithStackTrace(
+          DioException.badCertificate(requestOptions: options, error: e.error),
+          st,
         );
       }
       rethrow;
-    } on Object catch (e) {
-      if (_isTlsFailure(e)) {
-        throw DioException.badCertificate(requestOptions: options, error: e);
+    } on Object catch (e, st) {
+      if (_isCertFailure(e)) {
+        Error.throwWithStackTrace(
+          DioException.badCertificate(requestOptions: options, error: e),
+          st,
+        );
       }
       rethrow;
     }
   }
 
-  static bool _isTlsFailure(Object? e) =>
-      e is HandshakeException || e is CertificateException;
+  static bool _isCertFailure(Object? e) =>
+      e is CertificateException ||
+      (e is HandshakeException && e.toString().contains('CERTIFICATE_VERIFY'));
 
   @override
   void close({bool force = false}) {

@@ -81,6 +81,17 @@ void main() {
       expect(pin.accepts(derCertificate: other, host: 'api.test'), isFalse);
     });
 
+    test('host normalization trims whitespace and trailing dot', () {
+      final pin = SslPinning(
+        sha256Fingerprints: {fingerprint},
+        allowedHosts: {' API.test. '},
+      );
+      final other = utf8.encode('other');
+      expect(pin.accepts(derCertificate: other, host: 'api.test'), isFalse);
+      expect(pin.accepts(derCertificate: other, host: 'Api.Test.'), isFalse);
+      expect(pin.accepts(derCertificate: other, host: 'cdn.test'), isTrue);
+    });
+
     test('empty fingerprint set throws ArgumentError', () {
       expect(
         () => SslPinning(sha256Fingerprints: {}),
@@ -94,13 +105,8 @@ void main() {
       expect(() => pin.applyTo(dio), throwsA(isA<StateError>()));
     });
 
-    // Fixture cert (test/fixtures/localhost_cert.pem) is valid for 397 days
-    // because macOS rejects longer-lived leaf certs even when explicitly
-    // trusted. Regenerate when it expires:
-    //   openssl req -x509 -newkey rsa:2048 -nodes -days 397 -subj /CN=localhost \
-    //     -keyout localhost_key.pem -out localhost_cert.pem \
-    //     -addext subjectAltName=DNS:localhost,IP:127.0.0.1 \
-    //     -addext extendedKeyUsage=serverAuth -addext basicConstraints=critical,CA:TRUE
+    // Fixture cert/key are TEST-ONLY; see test/fixtures/README.md (expires
+    // 2028-01-03, with a regeneration command).
     group('integration', () {
       late HttpServer server;
       late String serverFingerprint;
@@ -211,6 +217,93 @@ void main() {
         final res = await dio.getUri<String>(url);
         expect(res.data, 'ok');
         expect(handled, 1);
+      });
+
+      test('redirect to an unpinned host fails closed', () async {
+        final cert = File('test/fixtures/localhost_cert.pem');
+        final key = File('test/fixtures/localhost_key.pem');
+        final ctx = SecurityContext()
+          ..useCertificateChain(cert.path)
+          ..usePrivateKey(key.path);
+        final redirector = await HttpServer.bindSecure(
+          InternetAddress.loopbackIPv4,
+          0,
+          ctx,
+        );
+        addTearDown(() => redirector.close(force: true));
+        redirector.listen((req) {
+          req.response
+            ..statusCode = 302
+            ..headers.set('location', 'https://127.0.0.1:${server.port}/')
+            ..close();
+        });
+        final dio = buildDio(
+          SslPinning(
+            sha256Fingerprints: {serverFingerprint},
+            allowedHosts: {'localhost'},
+          ),
+        );
+        await expectLater(
+          dio.getUri<String>(
+            Uri.parse('https://localhost:${redirector.port}/'),
+          ),
+          throwsA(
+            isA<DioException>().having(
+              (e) => e.type,
+              'type',
+              DioExceptionType.badCertificate,
+            ),
+          ),
+        );
+        expect(handled, 0);
+      });
+
+      test('createPinnedHttpClient rejects out-of-scope hosts', () async {
+        final pin = SslPinning(
+          sha256Fingerprints: {serverFingerprint},
+          allowedHosts: {'other.test'},
+        );
+        final client = pin.createPinnedHttpClient();
+        addTearDown(() => client.close(force: true));
+        // Correct fingerprint and otherwise valid cert, but host not in scope.
+        await expectLater(
+          client.getUrl(Uri.parse('https://localhost:${server.port}/')),
+          throwsA(isA<HandshakeException>()),
+        );
+        expect(handled, 0);
+      });
+
+      test('createPinnedHttpClient ignores enabled()', () async {
+        final pin = SslPinning(
+          sha256Fingerprints: {'00' * 32},
+          enabled: () => false,
+        );
+        final client = pin.createPinnedHttpClient();
+        addTearDown(() => client.close(force: true));
+        await expectLater(
+          client.getUrl(url),
+          throwsA(isA<HandshakeException>()),
+        );
+        expect(handled, 0);
+      });
+
+      test('configurePinnedClient is applied to the pinned client', () async {
+        var calls = 0;
+        final dio = Dio()..httpClientAdapter = IOHttpClientAdapter();
+        SslPinning(sha256Fingerprints: {serverFingerprint}).applyTo(
+          dio,
+          configurePinnedClient: (c) {
+            calls++;
+            // Observable change: reject every certificate on this client.
+            c.badCertificateCallback = (_, _, _) => false;
+          },
+        );
+        await expectLater(
+          dio.getUri<String>(url),
+          throwsA(isA<DioException>()),
+        );
+        expect(calls, 1);
+        expect(handled, 0);
       });
 
       test('applyTo twice throws StateError', () {

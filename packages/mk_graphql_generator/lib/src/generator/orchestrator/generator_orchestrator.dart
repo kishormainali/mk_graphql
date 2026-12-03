@@ -109,6 +109,8 @@ class GeneratorOrchestrator {
     // The schema root fields to generate requests, client methods and models
     // for; null for all of them.
     Set<String>? schemaOperations,
+    // How many object levels deep a selection built from the schema goes.
+    int maxSelectionDepth = 6,
     // Reuses an already-parsed document instead of parsing [content] again
     // on a [GeneratorCache] miss — [MkGraphQLBuilder] has one from
     // validating it.
@@ -130,6 +132,7 @@ class GeneratorOrchestrator {
         customScalars: customScalars,
         freezedPatterns: freezedPatterns,
         schemaOperations: schemaOperations,
+        maxSelectionDepth: maxSelectionDepth,
       );
       final cached = GeneratorCache.get(cacheKey);
       if (cached != null) {
@@ -165,11 +168,15 @@ class GeneratorOrchestrator {
 
     // 4. Schema utilities (Req / Vars / extension from Query & Mutation fields)
     final schemaUtilCode = _generateSchemaUtilitiesCode(ctx,
-        customScalars: customScalars, freezedPatterns: freezedPatterns);
+        customScalars: customScalars,
+        freezedPatterns: freezedPatterns,
+        maxSelectionDepth: maxSelectionDepth);
 
     // 5. Operations from feature .graphql / .gql files
     final ops = _generateOperations(ctx,
-        customScalars: customScalars, freezedPatterns: freezedPatterns);
+        customScalars: customScalars,
+        freezedPatterns: freezedPatterns,
+        maxSelectionDepth: maxSelectionDepth);
 
     // 6. Root barrel file: generated/{fileName}.gql.dart
     _generateRootBarrel(
@@ -383,6 +390,7 @@ class GeneratorOrchestrator {
     _GenContext ctx, {
     Map<String, String> customScalars = const {},
     required bool freezedPatterns,
+    required int maxSelectionDepth,
   }) {
     final objectTypes =
         ctx.isSchemaFile ? ctx.selection!.objectTypes : ctx.parsed.objectTypes;
@@ -400,6 +408,7 @@ class GeneratorOrchestrator {
       customScalars: customScalars,
       unionTypes: ctx.parsed.unionTypes,
       interfaceTypes: ctx.parsed.interfaceTypes,
+      maxSelectionDepth: maxSelectionDepth,
     );
   }
 
@@ -410,6 +419,7 @@ class GeneratorOrchestrator {
     _GenContext ctx, {
     Map<String, String> customScalars = const {},
     required bool freezedPatterns,
+    required int maxSelectionDepth,
   }) {
     final classesBuffer = StringBuffer();
     final fileOpExtensions = StringBuffer();
@@ -530,6 +540,7 @@ class GeneratorOrchestrator {
                   inputNames: ctx.inputNames,
                   scalarNames: ctx.scalarNames,
                   customScalars: customScalars,
+                  maxDepth: maxSelectionDepth,
                 );
                 if (autoSel != null) {
                   updatedSelections.add(FieldNode(

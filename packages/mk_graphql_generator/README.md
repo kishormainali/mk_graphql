@@ -181,6 +181,10 @@ targets:
           # list such as [user, rename]. Operation files are unaffected.
           schema_operations: all
           
+          # How deep selections generated from the schema go (default 6).
+          # Raise it for deeply nested types; dense schemas grow fast.
+          max_selection_depth: 6
+          
           # Map custom scalars to Dart types
           scalars:
             DateTime: DateTime

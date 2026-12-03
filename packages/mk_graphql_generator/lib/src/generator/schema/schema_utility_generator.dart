@@ -14,6 +14,7 @@ class SchemaUtilityGenerator {
     List<UnionTypeDefinitionNode> unionTypes = const [],
     List<InterfaceTypeDefinitionNode> interfaceTypes = const [],
     required bool freezedPatterns,
+    int maxSelectionDepth = 6,
   }) {
     final buffer = StringBuffer();
     final queryType = objectTypes.firstWhere((o) => o.name.value == 'Query',
@@ -125,6 +126,7 @@ class SchemaUtilityGenerator {
               enumNames: enumNames,
               scalarNames: scalarNames,
               customScalars: customScalars,
+              maxDepth: maxSelectionDepth,
             );
       final selSetStr = selSetNode != null
           ? ' ${printNode(selSetNode).replaceAll(RegExp(r'\s+'), ' ')}'
@@ -383,7 +385,8 @@ class SchemaUtilityGenerator {
           scalarNames: scalarNames,
           customScalars: customScalars,
           ancestors: ancestors,
-          depth: depth + 1,
+          // An inline fragment adds no nesting to the query.
+          depth: depth,
           maxDepth: maxDepth,
         );
         if (implSet != null && implSet.selections.isNotEmpty) {
@@ -419,7 +422,7 @@ class SchemaUtilityGenerator {
           scalarNames: scalarNames,
           customScalars: customScalars,
           ancestors: nextAncestors,
-          depth: depth + 1,
+          depth: depth,
           maxDepth: maxDepth,
         );
         if (memberSet != null && memberSet.selections.isNotEmpty) {

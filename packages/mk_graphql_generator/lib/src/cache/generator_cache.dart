@@ -38,6 +38,7 @@ class GeneratorCache {
     Map<String, String> customScalars = const {},
     bool freezedPatterns = false,
     Set<String>? schemaOperations,
+    int maxSelectionDepth = 6,
   }) {
     final scalarsKey = customScalars.entries
         .map((e) => '${e.key}:${e.value}')
@@ -58,6 +59,7 @@ class GeneratorCache {
       schemaOperations == null
           ? 'all'
           : '[${(schemaOperations.toList()..sort()).join(',')}]',
+      '$maxSelectionDepth',
     ].join('::');
 
     final bytes = utf8.encode(rawKey);

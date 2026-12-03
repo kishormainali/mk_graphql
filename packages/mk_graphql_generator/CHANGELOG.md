@@ -1,3 +1,8 @@
+## Unreleased
+
+- New `build.yaml` option `max_selection_depth` (default 6): how many object levels deep a selection generated from the schema goes — schema requests, and operation fields written without a selection. Deeper fields used to be left out with no way to get them. Hand-written selections are unaffected.
+- A union member or interface implementer no longer uses up a level of that depth, so selections through a union or interface reach as deep as any other.
+
 ## 2.0.0
 
 Upgrading: run `dart run build_runner build`, which removes the outputs of the old layout. If the build cache was deleted first (`flutter clean`, or removing `.dart_tool/build`) or generated files are committed, the old folders stay behind: delete the `generated/<operation>/` and `generated/fragments/` folders next to your `.graphql` files. Then fix the compile errors from the breaking changes below.

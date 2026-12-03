@@ -34,6 +34,13 @@ class MkGraphQLConfig {
   /// them; an empty set means none.
   final Set<String>? schemaOperations;
 
+  /// How many object levels deep a selection generated from the schema goes
+  /// (schema requests, and operation fields written without a selection).
+  /// Deeper fields are left out. Defaults to 6: the size of a selection grows
+  /// with the number of paths through the type graph, which explodes past a
+  /// few levels in a densely linked schema.
+  final int maxSelectionDepth;
+
   const MkGraphQLConfig({
     this.schemaPath,
     this.sharedDir,
@@ -42,7 +49,10 @@ class MkGraphQLConfig {
     this.validate = ValidationMode.error,
     this.freezedPatterns = false,
     this.schemaOperations,
+    this.maxSelectionDepth = defaultMaxSelectionDepth,
   });
+
+  static const defaultMaxSelectionDepth = 6;
 
   /// [autoDetectedSchemaPath] lets a caller that already walked `lib/` for
   /// its own purposes (e.g. [MkGraphQLBuilder]'s factory, which scans it for
@@ -101,6 +111,16 @@ class MkGraphQLConfig {
       );
     }
 
+    // 6. Depth of schema-generated selections
+    final rawDepth = cfg['max_selection_depth'] ?? cfg['maxSelectionDepth'];
+    if (rawDepth != null && (rawDepth is! int || rawDepth < 1)) {
+      throw ArgumentError.value(
+        rawDepth,
+        'max_selection_depth',
+        'mk_graphql_generator: `max_selection_depth` must be a positive integer',
+      );
+    }
+
     return MkGraphQLConfig(
       schemaPath: schemaPath,
       sharedDir: sharedDir,
@@ -111,6 +131,7 @@ class MkGraphQLConfig {
       schemaOperations: _parseSchemaOperations(
         cfg['schema_operations'] ?? cfg['schemaOperations'],
       ),
+      maxSelectionDepth: rawDepth as int? ?? defaultMaxSelectionDepth,
     );
   }
 

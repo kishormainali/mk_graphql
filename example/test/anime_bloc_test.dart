@@ -40,9 +40,9 @@ void main() {
                           'Comedy',
                           'Drama',
                           'Fantasy',
-                          'Sci-Fi'
+                          'Sci-Fi',
                         ],
-                      }
+                      },
                     },
                   ),
                 );
@@ -82,8 +82,8 @@ void main() {
                           'seasonYear': 2013,
                           'format': 'TV',
                           '__typename': 'Media',
-                        }
-                      }
+                        },
+                      },
                     },
                   ),
                 );
@@ -119,7 +119,8 @@ void main() {
                               },
                               'coverImage': {
                                 'large': 'https://example.com/bebop.jpg',
-                                'extraLarge': 'https://example.com/bebop_xl.jpg',
+                                'extraLarge':
+                                    'https://example.com/bebop_xl.jpg',
                                 'color': '#f1a824',
                                 '__typename': 'MediaCoverImage',
                               },
@@ -152,8 +153,8 @@ void main() {
                             },
                           ],
                           '__typename': 'Page',
-                        }
-                      }
+                        },
+                      },
                     },
                   ),
                 );
@@ -197,8 +198,8 @@ void main() {
                             },
                           ],
                           '__typename': 'Page',
-                        }
-                      }
+                        },
+                      },
                     },
                   ),
                 );
@@ -216,94 +217,105 @@ void main() {
       );
     });
 
-    test('AnimeListBloc initializes with GraphQLPaginator and handles pagination',
-        () async {
-      final bloc = AnimeListBloc(client);
+    test(
+      'AnimeListBloc initializes with GraphQLPaginator and handles pagination',
+      () async {
+        final bloc = AnimeListBloc(client);
 
-      // Start bloc
-      bloc.add(const AnimeListEvent.started());
+        // Start bloc
+        bloc.add(const AnimeListEvent.started());
 
-      // Wait for initial page 1 & genres to load
-      await expectLater(
-        bloc.stream,
-        emitsThrough(
-          predicate<AnimeListState>((s) =>
-              s.items.length == 2 &&
-              s.availableGenres.isNotEmpty &&
-              !s.isLoading &&
-              s.hasMore),
-        ),
-      );
+        // Wait for initial page 1 & genres to load
+        await expectLater(
+          bloc.stream,
+          emitsThrough(
+            predicate<AnimeListState>(
+              (s) =>
+                  s.items.length == 2 &&
+                  s.availableGenres.isNotEmpty &&
+                  !s.isLoading &&
+                  s.hasMore,
+            ),
+          ),
+        );
 
-      expect(bloc.state.items.length, equals(2));
-      expect(bloc.state.items[0].id, equals(1));
-      expect(bloc.state.items[1].id, equals(5));
-      expect(page1FetchCount, equals(1));
+        expect(bloc.state.items.length, equals(2));
+        expect(bloc.state.items[0].id, equals(1));
+        expect(bloc.state.items[1].id, equals(5));
+        expect(page1FetchCount, equals(1));
 
-      // Fetch page 2 via bloc event
-      bloc.add(const AnimeListEvent.fetchNext());
+        // Fetch page 2 via bloc event
+        bloc.add(const AnimeListEvent.fetchNext());
 
-      // Wait for accumulation: 2 + 1 = 3 items
-      await expectLater(
-        bloc.stream,
-        emitsThrough(
-          predicate<AnimeListState>((s) =>
-              s.items.length == 3 &&
-              !s.isLoadingMore &&
-              !s.hasMore),
-        ),
-      );
+        // Wait for accumulation: 2 + 1 = 3 items
+        await expectLater(
+          bloc.stream,
+          emitsThrough(
+            predicate<AnimeListState>(
+              (s) => s.items.length == 3 && !s.isLoadingMore && !s.hasMore,
+            ),
+          ),
+        );
 
-      expect(bloc.state.items.length, equals(3));
-      expect(bloc.state.items[2].id, equals(6));
-      expect(page2FetchCount, equals(1));
+        expect(bloc.state.items.length, equals(3));
+        expect(bloc.state.items[2].id, equals(6));
+        expect(page2FetchCount, equals(1));
 
-      // Pull to refresh: resets to page 1
-      bloc.add(const AnimeListEvent.refreshed());
+        // Pull to refresh: resets to page 1
+        bloc.add(const AnimeListEvent.refreshed());
 
-      await expectLater(
-        bloc.stream,
-        emitsThrough(
-          predicate<AnimeListState>((s) => s.items.length == 2 && !s.isLoading),
-        ),
-      );
+        await expectLater(
+          bloc.stream,
+          emitsThrough(
+            predicate<AnimeListState>(
+              (s) => s.items.length == 2 && !s.isLoading,
+            ),
+          ),
+        );
 
-      expect(page1FetchCount, equals(2));
+        expect(page1FetchCount, equals(2));
 
-      await bloc.close();
-    });
-
-    test('AnimeListBloc searchChanged restarts paginator via emit.forEach',
-        () async {
-      final bloc = AnimeListBloc(client);
-
-      bloc.add(const AnimeListEvent.started());
-
-      await expectLater(
-        bloc.stream,
-        emitsThrough(
-          predicate<AnimeListState>((s) => s.items.length == 2 && !s.isLoading),
-        ),
-      );
-
-      bloc.add(const AnimeListEvent.searchChanged('Bebop'));
-
-      await expectLater(
-        bloc.stream,
-        emitsThrough(
-          predicate<AnimeListState>((s) =>
-              s.searchQuery == 'Bebop' && s.items.isNotEmpty && !s.isLoading),
-        ),
-      );
-
-      expect(bloc.state.searchQuery, equals('Bebop'));
-
-      await bloc.close();
-    });
+        await bloc.close();
+      },
+    );
 
     test(
-        'AnimeListBloc preserves filter while searching and preserves search while filtering',
-        () async {
+      'AnimeListBloc searchChanged restarts paginator via emit.forEach',
+      () async {
+        final bloc = AnimeListBloc(client);
+
+        bloc.add(const AnimeListEvent.started());
+
+        await expectLater(
+          bloc.stream,
+          emitsThrough(
+            predicate<AnimeListState>(
+              (s) => s.items.length == 2 && !s.isLoading,
+            ),
+          ),
+        );
+
+        bloc.add(const AnimeListEvent.searchChanged('Bebop'));
+
+        await expectLater(
+          bloc.stream,
+          emitsThrough(
+            predicate<AnimeListState>(
+              (s) =>
+                  s.searchQuery == 'Bebop' &&
+                  s.items.isNotEmpty &&
+                  !s.isLoading,
+            ),
+          ),
+        );
+
+        expect(bloc.state.searchQuery, equals('Bebop'));
+
+        await bloc.close();
+      },
+    );
+
+    test('AnimeListBloc preserves filter while searching and preserves search while filtering', () async {
       final bloc = AnimeListBloc(client);
 
       bloc.add(const AnimeListEvent.started());
@@ -321,8 +333,9 @@ void main() {
       await expectLater(
         bloc.stream,
         emitsThrough(
-          predicate<AnimeListState>((s) =>
-              s.selectedGenre == 'Sci-Fi' && !s.isLoading),
+          predicate<AnimeListState>(
+            (s) => s.selectedGenre == 'Sci-Fi' && !s.isLoading,
+          ),
         ),
       );
       expect(bloc.state.selectedGenre, equals('Sci-Fi'));
@@ -333,10 +346,12 @@ void main() {
       await expectLater(
         bloc.stream,
         emitsThrough(
-          predicate<AnimeListState>((s) =>
-              s.searchQuery == 'Cowboy' &&
-              s.selectedGenre == 'Sci-Fi' &&
-              !s.isLoading),
+          predicate<AnimeListState>(
+            (s) =>
+                s.searchQuery == 'Cowboy' &&
+                s.selectedGenre == 'Sci-Fi' &&
+                !s.isLoading,
+          ),
         ),
       );
       expect(bloc.state.selectedGenre, equals('Sci-Fi'));
@@ -348,11 +363,13 @@ void main() {
       await expectLater(
         bloc.stream,
         emitsThrough(
-          predicate<AnimeListState>((s) =>
-              s.currentSort == MediaSort.scoreDesc &&
-              s.searchQuery == 'Cowboy' &&
-              s.selectedGenre == 'Sci-Fi' &&
-              !s.isLoading),
+          predicate<AnimeListState>(
+            (s) =>
+                s.currentSort == MediaSort.scoreDesc &&
+                s.searchQuery == 'Cowboy' &&
+                s.selectedGenre == 'Sci-Fi' &&
+                !s.isLoading,
+          ),
         ),
       );
       expect(bloc.state.currentSort, equals(MediaSort.scoreDesc));
@@ -389,11 +406,16 @@ void main() {
       },
       expect: () => [
         const AnimeDetailsState.loading(),
-        predicate<AnimeDetailsState>((state) =>
-            state.maybeWhen(success: (_) => true, orElse: () => false)),
+        predicate<AnimeDetailsState>(
+          (state) => state.maybeWhen(success: (_) => true, orElse: () => false),
+        ),
         const AnimeDetailsState.loading(),
-        predicate<AnimeDetailsState>((state) => state.maybeWhen(
-            success: (media) => media.id == 16498, orElse: () => false)),
+        predicate<AnimeDetailsState>(
+          (state) => state.maybeWhen(
+            success: (media) => media.id == 16498,
+            orElse: () => false,
+          ),
+        ),
       ],
     );
   });

@@ -5,11 +5,12 @@
 ## The default pipeline
 
 ``` dart
-AuthLink?  →  TypenameLink?  →  LoggerLink  →  split(is-subscription?, WebSocketLink|SseLink, DioLink)
+AuthLink?  →  TypenameLink?  →  [interceptors]  →  LoggerLink  →  split(is-subscription?, WebSocketLink|SseLink, DioLink)
 ```
 
 - `AuthLink` is included only if you pass `accessTokenHeader` and/or `onTokenRefresh`.
 - `TypenameLink` is included unless you pass `addTypename: false`.
+- Your `interceptors`, if any, sit here, in list order. See [Interceptors](#interceptors).
 - The subscription branch is chosen by inspecting the parsed document for an `OperationType.subscription`; it only exists if you pass `wsUrl`, `sseUrl`, or `subscriptionLink`.
 - Everything else (queries/mutations) always terminates in `DioLink`.
 
@@ -83,7 +84,7 @@ Exactly one of these terminates the pipeline for a given request:
 - **`DioLink(endpoint, {client, defaultHeaders, useGETForQueries})`** — the default HTTP transport, built on Dio. Handles multipart uploads automatically when a variable contains a Dio `MultipartFile` (GraphQL `Upload` scalar). Supports cancellation via `DioLinkCancelTokenContextEntry` (wired up automatically by `GraphQLClient.future/stream` when you pass a `CancelToken`).
 - **`HttpLink(endpoint, {client, defaultHeaders})`** — a lightweight Dio-based alternative to `DioLink` (no proactive GET-for-queries, no response-context headers), for when you want a simpler terminating link. Also supports multipart uploads via `Upload`/`dio.MultipartFile`.
 - **`SseLink(url, {defaultHeaders, tokenHeader, onTokenRefresh, useGetForQueries})`** — Server-Sent Events transport for subscriptions, with the same auth-header/refresh semantics as `AuthLink` built in (useful since SSE connections are long-lived and can outlast a token).
-- **`WebSocketLink(url, {initialPayload, subprotocols, reconnectInterval, maxReconnectInterval, reconnectBackoffMultiplier, reconnectJitter, autoReconnect})`** — `graphql-ws`/`graphql-transport-ws` subscriptions over WebSocket, with automatic reconnect. Reconnect delay backs off exponentially from `reconnectInterval` (default 3s) by `reconnectBackoffMultiplier` (default 1.5) per consecutive failed attempt, capped at `maxReconnectInterval` (default 30s) — a dead server or absent network settles into a bounded retry cadence instead of hammering the connection at a fixed interval forever. `reconnectJitter` (default `0.2`) randomizes each delay by up to that fraction so many clients dropped by the same event don't all reconnect in lockstep. The attempt counter resets on every successful `connection_ack`.
+- **`WebSocketLink(url, {initialPayload, subprotocols, reconnectInterval, maxReconnectInterval, reconnectBackoffMultiplier, reconnectJitter, autoReconnect, sslPinning, debugProxy})`** — `graphql-ws`/`graphql-transport-ws` subscriptions over WebSocket, with automatic reconnect. Reconnect delay backs off exponentially from `reconnectInterval` (default 3s) by `reconnectBackoffMultiplier` (default 1.5) per consecutive failed attempt, capped at `maxReconnectInterval` (default 30s) — a dead server or absent network settles into a bounded retry cadence instead of hammering the connection at a fixed interval forever. `reconnectJitter` (default `0.2`) randomizes each delay by up to that fraction so many clients dropped by the same event don't all reconnect in lockstep. The attempt counter resets on every successful `connection_ack`. `sslPinning` pins each WebSocket connect with an `SslPinning` policy (see [SSL pinning](ssl-pinning.md)); `debugProxy` routes the connection through a development proxy (see [Debug proxy](debug-proxy.md)). `GraphQLClient` passes both through for the connection built from `wsUrl`. Neither is supported on web.
 - **`BatchLink(endpoint, {client, defaultHeaders, batchTimeout, maxBatchSize})`** — batches multiple queries/mutations issued within `batchTimeout` (default 10ms) into a single HTTP request, up to `maxBatchSize` (default 10) per batch. Use it as a terminating link in place of `DioLink` when your server supports batched GraphQL requests.
 
 Pick the subscription transport by passing exactly one of `wsUrl`, `sseUrl`, or a custom `subscriptionLink` to `GraphQLClient(...)`.
@@ -146,8 +147,43 @@ client.stream(
 
 It applies to `WebSocketLink`, `SseLink` and `SseSingleConnectionLink`, and only to re-sends — the first send uses the request's own variables. The map must use the operation's JSON variable names.
 
+## Interceptors
+
+Pass your own links to `GraphQLClient(interceptors: [...])` to observe, modify or short-circuit requests without assembling the pipeline yourself:
+
+```dart
+class TimingLink extends Link {
+  @override
+  Stream<Response> request(Request request, [NextLink? forward]) async* {
+    final sw = Stopwatch()..start();
+    yield* forward!(request);
+    debugPrint('${request.operation.operationName}: ${sw.elapsedMilliseconds}ms');
+  }
+}
+
+final client = GraphQLClient(
+  url: endpoint,
+  interceptors: [TimingLink()],
+);
+```
+
+Interceptors are inserted after `TypenameLink` and before `LoggerLink`, in list order (the first one is outermost). Because they sit below `AuthLink`, they see the final document (with `__typename`) and the final headers, including the retry that follows an auth refresh. Each one must forward to `forward` (or deliberately answer the request itself).
+
+Interceptors apply to queries, mutations and subscriptions alike. The `create` factory takes the same parameter.
+
+### Traffic inspector
+
+[`mk_graphql_inspector`](../mk_graphql_inspector/getting-started.md) is built on this hook: add `inspector.link` to `interceptors` to record every call in an in-app inspector, switched on and off by a feature flag.
+
+## Network security
+
+Two further options change how the HTTP and WebSocket transports connect, rather than adding links:
+
+- `sslPinning` pins the server certificate: [SSL Pinning](ssl-pinning.md).
+- `debugProxy` routes traffic through a development proxy such as HTTP Toolkit: [Debug Proxy](debug-proxy.md).
+
 ## Customizing beyond the constructor
 
-`GraphQLClient`'s constructor covers the common cases (auth, typename injection, logging, HTTP/SSE/WebSocket transports) by building the pipeline internally from the arguments you pass — there is currently no way to hand it a fully custom, pre-assembled `Link` chain (e.g. to swap in `BatchLink` or insert your own middleware). The one exception is the subscription branch: pass `subscriptionLink` to use any `Link` you like in place of the built-in `WebSocketLink`/`SseLink` selection.
+`GraphQLClient`'s constructor builds the pipeline from the arguments you pass. To add your own middleware, use [`interceptors`](#interceptors). The subscription branch can be replaced entirely: pass `subscriptionLink` to use any `Link` you like in place of the built-in `WebSocketLink`/`SseLink` selection (a `subscriptionLink` you supply is not covered by `sslPinning` or `debugProxy`).
 
-If you need a link this constructor doesn't expose (like `BatchLink` as the terminating transport), use that link directly with `gql_link`'s lower-level APIs instead of going through `GraphQLClient`, or open an issue describing the use case.
+There is no way to hand `GraphQLClient` a fully pre-assembled `Link` chain, for example to swap in `BatchLink` as the terminating transport. For that, use the link directly with `gql_link`'s lower-level APIs instead of going through `GraphQLClient`, or open an issue describing the use case.

@@ -12,7 +12,7 @@ In your `pubspec.yaml`:
 dependencies:
   flutter:
     sdk: flutter
-  mk_graphql: ^1.6.0
+  mk_graphql: ^1.7.0
 ```
 
 
@@ -56,7 +56,7 @@ final client = GraphQLClient(
 `GraphQLClient` automatically composes the following link pipeline:
 
 ```
-AuthLink?  →  TypenameLink?  →  LoggerLink  →  split(subscription?, WebSocketLink|SseLink, DioLink)
+AuthLink?  →  TypenameLink?  →  [interceptors]  →  LoggerLink  →  split(subscription?, WebSocketLink|SseLink, DioLink)
 ```
 
 See [Link Pipeline](links.md) for details on customizing links or using `GraphQLClient.fromLink(...)`.

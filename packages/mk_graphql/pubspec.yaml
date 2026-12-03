@@ -1,6 +1,6 @@
 name: mk_graphql
 description: A clean, modern, simplified GraphQL client for Dart & Flutter with normalized caching, composable links, and stream-based operation execution.
-version: 1.6.0
+version: 1.7.0
 
 homepage: https://github.com/kishormainali/mk_graphql
 repository: https://github.com/kishormainali/mk_graphql/tree/main/packages/mk_graphql
@@ -32,6 +32,7 @@ dependencies:
   collection: ^1.19.0
   hive_ce: ^2.20.0
   token_storage: ^1.2.0
+  crypto: ^3.0.8
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -39,3 +40,7 @@ dev_dependencies:
   flutter_secure_storage: ^11.2.0
   flutter_secure_storage_platform_interface: ^2.1.1
   shared_preferences_platform_interface: ^2.4.1
+
+# Throwaway TEST-ONLY TLS key (see test/fixtures/README.md); not a real secret.
+false_secrets:
+  - /test/fixtures/localhost_key.pem

@@ -104,16 +104,21 @@ class _OptimizationsPageState extends State<OptimizationsPage> {
     });
     final before = _monitor.totalSent;
     try {
-      await Future.wait(List.generate(
-        5,
-        (_) => _client.future(const GetGenresReq(
-          variables: GetGenresVars(),
-          fetchPolicy: FetchPolicy.networkOnly,
-        )),
-      ));
+      await Future.wait(
+        List.generate(
+          5,
+          (_) => _client.future(
+            const GetGenresReq(
+              variables: GetGenresVars(),
+              fetchPolicy: FetchPolicy.networkOnly,
+            ),
+          ),
+        ),
+      );
       final sent = _monitor.totalSent - before;
       setState(() {
-        _dedupResult = '5 identical calls fired concurrently → '
+        _dedupResult =
+            '5 identical calls fired concurrently → '
             '$sent network request${sent == 1 ? '' : 's'} actually sent.';
       });
     } finally {
@@ -135,11 +140,13 @@ class _OptimizationsPageState extends State<OptimizationsPage> {
       await _client.refetchGetAnimeDetails(id: _demoAnimeId);
       final attempts = _monitor.log
           .skip(startIndex)
-          .where((e) =>
-              e.operationName == 'GetAnimeDetails' && e.event == 'sent')
+          .where(
+            (e) => e.operationName == 'GetAnimeDetails' && e.event == 'sent',
+          )
           .length;
       setState(() {
-        _retryResult = 'Succeeded after $attempts attempt'
+        _retryResult =
+            'Succeeded after $attempts attempt'
             '${attempts == 1 ? '' : 's'} (first 2 were simulated failures, '
             'recovered automatically by RetryOptions).';
       });
@@ -158,7 +165,8 @@ class _OptimizationsPageState extends State<OptimizationsPage> {
     try {
       await _client.invalidateQueries(types: const ['Media']);
       setState(() {
-        _invalidateResult = 'invalidateQueries(types: ["Media"]) ran — the '
+        _invalidateResult =
+            'invalidateQueries(types: ["Media"]) ran — the '
             'watched details query above was evicted and background-'
             'refetched in place. (Matching by __typename, not just by '
             'operation name — every cached query whose result touched a '
@@ -184,7 +192,8 @@ class _OptimizationsPageState extends State<OptimizationsPage> {
         final sent = _monitor.totalSent - before;
         setState(() {
           _isPaused = true;
-          _pauseResult = 'Paused — notifyReconnected() right after fired '
+          _pauseResult =
+              'Paused — notifyReconnected() right after fired '
               '$sent network request${sent == 1 ? '' : 's'} for the '
               'actively-watched queries above (should be 0).';
         });
@@ -194,7 +203,8 @@ class _OptimizationsPageState extends State<OptimizationsPage> {
         final sent = _monitor.totalSent - before;
         setState(() {
           _isPaused = false;
-          _pauseResult = 'Resumed — notifyAppResumed() immediately '
+          _pauseResult =
+              'Resumed — notifyAppResumed() immediately '
               'refetched $sent quer${sent == 1 ? 'y' : 'ies'} to catch up.';
         });
       }
@@ -206,7 +216,8 @@ class _OptimizationsPageState extends State<OptimizationsPage> {
   Future<void> _clearPersistedCache() async {
     _client.cache.clear();
     setState(() {
-      _invalidateResult = 'Cache cleared. Persisted data on disk (HiveCache) '
+      _invalidateResult =
+          'Cache cleared. Persisted data on disk (HiveCache) '
           'is gone too — reopening this page will hit the network fresh.';
     });
   }
@@ -223,9 +234,11 @@ class _OptimizationsPageState extends State<OptimizationsPage> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          const _InspectorFlagCard(),
           _Section(
             title: 'Request deduplication',
-            description: 'Concurrent identical queries share a single '
+            description:
+                'Concurrent identical queries share a single '
                 'in-flight network call instead of each firing separately.',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -243,7 +256,8 @@ class _OptimizationsPageState extends State<OptimizationsPage> {
           ),
           _Section(
             title: 'Stale-while-revalidate',
-            description: 'This details query (defaultStaleTime: 30s) is '
+            description:
+                'This details query (defaultStaleTime: 30s) is '
                 'live-watched below. Cached reads still return instantly, '
                 'but once the entry is older than 30s the client kicks off '
                 'a background refetch on its own — watch "writtenAt" update '
@@ -254,14 +268,16 @@ class _OptimizationsPageState extends State<OptimizationsPage> {
                 Text(
                   _details?.media?.title?.romaji ?? 'Loading…',
                   style: const TextStyle(
-                      color: Colors.white, fontWeight: FontWeight.bold),
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(
                   _detailsWrittenAt == null
                       ? 'writtenAt: never'
                       : 'writtenAt: ${_detailsWrittenAt!.toIso8601String()} '
-                          '(${_ago(_detailsWrittenAt!)})',
+                            '(${_ago(_detailsWrittenAt!)})',
                   style: _resultStyle,
                 ),
               ],
@@ -269,20 +285,22 @@ class _OptimizationsPageState extends State<OptimizationsPage> {
           ),
           _Section(
             title: 'refetchInterval polling',
-            description: 'GetGenres is watched with refetchInterval: 8s — '
+            description:
+                'GetGenres is watched with refetchInterval: 8s — '
                 'the client polls it in the background for as long as this '
                 'page (the subscriber) stays open.',
             child: Text(
               _genresWrittenAt == null
                   ? 'Loading…'
                   : '${_genres?.genreCollection?.length ?? 0} genres · last '
-                      'refreshed ${_ago(_genresWrittenAt!)}',
+                        'refreshed ${_ago(_genresWrittenAt!)}',
               style: _resultStyle,
             ),
           ),
           _Section(
             title: 'Query invalidation',
-            description: 'invalidateQueries(types: ["Media"]) evicts every '
+            description:
+                'invalidateQueries(types: ["Media"]) evicts every '
                 'cached query whose result touched a Media entity and '
                 'background-refetches any of them with an active watcher — '
                 'like the details query above. (invalidateQueries also '
@@ -305,7 +323,8 @@ class _OptimizationsPageState extends State<OptimizationsPage> {
           ),
           _Section(
             title: 'Retry with backoff',
-            description: 'The client retries transient failures '
+            description:
+                'The client retries transient failures '
                 'automatically (defaultRetry: RetryOptions(), 3 attempts). '
                 'This simulates 2 failed attempts before letting the 3rd '
                 'through, so you can watch it recover.',
@@ -325,7 +344,8 @@ class _OptimizationsPageState extends State<OptimizationsPage> {
           ),
           _Section(
             title: 'Reconnect / app-resume refetch',
-            description: 'Call these from a connectivity listener or '
+            description:
+                'Call these from a connectivity listener or '
                 'AppLifecycleState.resumed in a real app — every actively '
                 'watched query (both above) refetches in the background.',
             child: Wrap(
@@ -340,7 +360,8 @@ class _OptimizationsPageState extends State<OptimizationsPage> {
                           if (!mounted) return;
                           messenger.showSnackBar(
                             const SnackBar(
-                                content: Text('notifyReconnected() fired')),
+                              content: Text('notifyReconnected() fired'),
+                            ),
                           );
                         },
                   child: const Text('notifyReconnected()'),
@@ -354,7 +375,8 @@ class _OptimizationsPageState extends State<OptimizationsPage> {
                           if (!mounted) return;
                           messenger.showSnackBar(
                             const SnackBar(
-                                content: Text('notifyAppResumed() fired')),
+                              content: Text('notifyAppResumed() fired'),
+                            ),
                           );
                         },
                   child: const Text('notifyAppResumed()'),
@@ -364,7 +386,8 @@ class _OptimizationsPageState extends State<OptimizationsPage> {
           ),
           _Section(
             title: 'Battery saver: notifyAppPaused',
-            description: 'The real app wires this to '
+            description:
+                'The real app wires this to '
                 'WidgetsBindingObserver (see main.dart) so it fires for '
                 'real when the app backgrounds — this button just lets you '
                 'trigger the same thing here. While paused, every '
@@ -377,9 +400,11 @@ class _OptimizationsPageState extends State<OptimizationsPage> {
               children: [
                 OutlinedButton(
                   onPressed: _busy ? null : _runPauseDemo,
-                  child: Text(_isPaused
-                      ? 'Resume (notifyAppResumed)'
-                      : 'Pause (notifyAppPaused), then try notifyReconnected'),
+                  child: Text(
+                    _isPaused
+                        ? 'Resume (notifyAppResumed)'
+                        : 'Pause (notifyAppPaused), then try notifyReconnected',
+                  ),
                 ),
                 if (_pauseResult != null) ...[
                   const SizedBox(height: 8),
@@ -390,7 +415,8 @@ class _OptimizationsPageState extends State<OptimizationsPage> {
           ),
           _Section(
             title: 'Persistent cache (HiveCache)',
-            description: 'Every query on this page is written through to a '
+            description:
+                'Every query on this page is written through to a '
                 'Hive box on disk. Fully close and reopen the app — the '
                 'data above still appears instantly from disk before any '
                 'network call completes.',
@@ -401,7 +427,8 @@ class _OptimizationsPageState extends State<OptimizationsPage> {
           ),
           _Section(
             title: 'Live network activity (ground truth)',
-            description: 'Every line here is an actual HTTP call that left '
+            description:
+                'Every line here is an actual HTTP call that left '
                 'the device — this is what proves dedup/retry above, not '
                 'just what the UI claims.',
             child: _monitor.log.isEmpty
@@ -474,6 +501,33 @@ class _Section extends StatelessWidget {
             const SizedBox(height: 12),
             child,
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Drives the traffic inspector's feature flag. In a real app this value
+/// would come from remote config per user; the switch stands in for that.
+class _InspectorFlagCard extends StatelessWidget {
+  const _InspectorFlagCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final flag = getIt<ValueNotifier<bool>>();
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: ValueListenableBuilder<bool>(
+        valueListenable: flag,
+        builder: (context, enabled, _) => SwitchListTile(
+          value: enabled,
+          onChanged: (v) => flag.value = v,
+          title: const Text('Enable traffic inspector (feature flag)'),
+          subtitle: const Text(
+            'Stands in for a remote-config value evaluated per user. When '
+            'on, a floating button opens the recorded GraphQL calls; '
+            'turning it off discards them.',
+          ),
         ),
       ),
     );

@@ -74,28 +74,31 @@ class NetworkActivityMonitor extends Interceptor {
   }
 
   @override
-  void onRequest(
-      RequestOptions options, RequestInterceptorHandler handler) {
+  void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
     final operationName = _operationNameOf(options);
     final id = _nextId++;
     options.extra['activityId'] = id;
-    log.add(NetworkActivityEntry(
-      id: id,
-      time: DateTime.now(),
-      operationName: operationName,
-      event: 'sent',
-    ));
+    log.add(
+      NetworkActivityEntry(
+        id: id,
+        time: DateTime.now(),
+        operationName: operationName,
+        event: 'sent',
+      ),
+    );
     _notify();
 
     final remaining = _chaosRemaining[operationName] ?? 0;
     if (remaining > 0) {
       _chaosRemaining[operationName] = remaining - 1;
-      log.add(NetworkActivityEntry(
-        id: id,
-        time: DateTime.now(),
-        operationName: operationName,
-        event: 'failed (simulated)',
-      ));
+      log.add(
+        NetworkActivityEntry(
+          id: id,
+          time: DateTime.now(),
+          operationName: operationName,
+          event: 'failed (simulated)',
+        ),
+      );
       _notify();
       handler.reject(
         DioException.connectionError(
@@ -112,12 +115,14 @@ class NetworkActivityMonitor extends Interceptor {
   @override
   void onResponse(Response response, ResponseInterceptorHandler handler) {
     final id = response.requestOptions.extra['activityId'];
-    log.add(NetworkActivityEntry(
-      id: id is int ? id : _nextId++,
-      time: DateTime.now(),
-      operationName: _operationNameOf(response.requestOptions),
-      event: 'succeeded',
-    ));
+    log.add(
+      NetworkActivityEntry(
+        id: id is int ? id : _nextId++,
+        time: DateTime.now(),
+        operationName: _operationNameOf(response.requestOptions),
+        event: 'succeeded',
+      ),
+    );
     _notify();
     handler.next(response);
   }

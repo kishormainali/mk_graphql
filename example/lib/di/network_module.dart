@@ -1,8 +1,10 @@
 import 'package:dio/dio.dart';
 import 'package:injectable/injectable.dart';
 import 'package:mk_graphql/mk_graphql.dart';
+import 'package:mk_graphql_inspector/mk_graphql_inspector.dart';
 
 import '../features/optimizations/network_activity_monitor.dart';
+import 'inspector_module.dart';
 
 @module
 abstract class NetworkModule {
@@ -24,10 +26,16 @@ abstract class NetworkModule {
   /// it directly, so the client and its persistent cache come up together
   /// before anything else in the app can touch either.
   @preResolve
-  Future<GraphQLClient> provideGraphQLClient(Dio dio) {
+  Future<GraphQLClient> provideGraphQLClient(
+    Dio dio,
+    MkGraphQLInspector inspector,
+  ) {
     return GraphQLClient.create(
-      url: 'https://graphql.anilist.co',
+      url: inspectorEndpoint,
       dio: dio,
+      // Recording follows the inspector's feature flag on every request, so
+      // the link stays installed permanently (off = pass-through).
+      interceptors: [inspector.link],
       defaultHeaders: const {
         'Referer': 'https://anilist.co/graphiql',
         'Origin': 'https://anilist.co',

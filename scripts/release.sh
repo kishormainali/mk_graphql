@@ -1,19 +1,24 @@
 #!/usr/bin/env bash
 #
-# Tag (and optionally push) a release for one or both packages in this
+# Tag (and optionally push) a release for one or more packages in this
 # monorepo. Version numbers are read from each package's own pubspec.yaml —
 # bump that (and its CHANGELOG.md) first, commit, then run this script.
 #
 # Usage:
-#   scripts/release.sh <mk_graphql|mk_graphql_generator|all> [--push] [--remote <name>]
+#   scripts/release.sh <mk_graphql|mk_graphql_generator|mk_graphql_inspector|all> [--push] [--remote <name>]
 #
 # Examples:
 #   scripts/release.sh mk_graphql              # create the tag locally only
-#   scripts/release.sh all --push              # tag both packages and push
+#   scripts/release.sh all --push              # tag mk_graphql + mk_graphql_generator and push
+#   scripts/release.sh mk_graphql_inspector    # tag the inspector (see below)
 #   scripts/release.sh mk_graphql_generator --push --remote upstream
 #
-# Pushing a tag matching mk_graphql-vX.Y.Z / mk_graphql_generator-vX.Y.Z
-# triggers that package's publish workflow (.github/workflows/publish-*.yml),
+# `all` tags only mk_graphql and mk_graphql_generator. mk_graphql_inspector
+# depends on a published mk_graphql, so tag it explicitly AFTER the mk_graphql
+# version it requires is on pub.dev (its publish workflow also waits for that).
+#
+# Pushing a tag matching mk_graphql-vX.Y.Z / mk_graphql_generator-vX.Y.Z /
+# mk_graphql_inspector-vX.Y.Z triggers that package's publish workflow (.github/workflows/publish-*.yml),
 # which publishes to pub.dev via trusted OIDC publishing. There is no undo
 # for a publish, so this script always prints exactly what it's about to do
 # and asks for confirmation before creating a tag, and again before pushing.
@@ -29,13 +34,13 @@ TARGET=""
 
 usage() {
   local exit_code="${1:-1}"
-  sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
   exit "$exit_code"
 }
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    mk_graphql|mk_graphql_generator|all)
+    mk_graphql|mk_graphql_generator|mk_graphql_inspector|all)
       TARGET="$1"
       shift
       ;;
@@ -126,8 +131,12 @@ case "$TARGET" in
   mk_graphql_generator)
     tag_package mk_graphql_generator
     ;;
+  mk_graphql_inspector)
+    tag_package mk_graphql_inspector
+    ;;
   all)
     tag_package mk_graphql
+    # The inspector is deliberately not part of `all`; see the header.
     tag_package mk_graphql_generator
     ;;
 esac

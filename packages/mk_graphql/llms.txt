@@ -11,7 +11,9 @@ If you are an AI coding agent integrating `mk_graphql` into an app, read [llms-f
 - [Authentication & Token Storage](https://github.com/kishormainali/mk_graphql/blob/main/docs/mk_graphql/authentication.md): `TokenPair`, `TokenStorage.i`, login/refresh/logout semantics, the silent-refresh distinction, revoke listeners.
 - [Caching](https://github.com/kishormainali/mk_graphql/blob/main/docs/mk_graphql/caching.md): the `Cache` interface, `InMemoryCache` normalization, optimistic responses, stale-while-revalidate, `invalidateQueries`, `HiveCache` persistence.
 - [Pagination](https://github.com/kishormainali/mk_graphql/blob/main/docs/mk_graphql/pagination.md): `fetchMore`, `GraphQLPaginator` (offset/page/cursor factories), `flutter_bloc` integration.
-- [Link Pipeline](https://github.com/kishormainali/mk_graphql/blob/main/docs/mk_graphql/links.md): `AuthLink`, `TypenameLink`, `LoggerLink`, transport links (`DioLink`, `HttpLink`, `SseLink`, `WebSocketLink`, `BatchLink`), and how to customize the pipeline.
+- [Link Pipeline](https://github.com/kishormainali/mk_graphql/blob/main/docs/mk_graphql/links.md): `AuthLink`, `TypenameLink`, `LoggerLink`, transport links (`DioLink`, `HttpLink`, `SseLink`, `WebSocketLink`, `BatchLink`), and how to customize the pipeline with `interceptors`.
+- [SSL Pinning](https://github.com/kishormainali/mk_graphql/blob/main/docs/mk_graphql/ssl-pinning.md): `SslPinning` leaf-certificate fingerprints, scope, rotation, feature-flag toggling.
+- [Debug Proxy](https://github.com/kishormainali/mk_graphql/blob/main/docs/mk_graphql/debug-proxy.md): `DebugProxy` for HTTP Toolkit, Charles or mitmproxy.
 - [Package README](https://github.com/kishormainali/mk_graphql/blob/main/packages/mk_graphql/README.md): overview and quick links.
 - [CHANGELOG](https://github.com/kishormainali/mk_graphql/blob/main/packages/mk_graphql/CHANGELOG.md): version history.
 - [pub.dev package page](https://pub.dev/packages/mk_graphql): published versions, API reference (dartdoc).
@@ -19,3 +21,4 @@ If you are an AI coding agent integrating `mk_graphql` into an app, read [llms-f
 ## Optional
 
 - [mk_graphql_generator](https://github.com/kishormainali/mk_graphql/blob/main/docs/mk_graphql_generator/getting-started.md): a `build_runner` builder that generates typed `GraphQLRequest` subclasses and response models from `.graphql` operation/schema files, so you don't hand-write the `GraphQLRequest` boilerplate described in the docs above. Not required — `mk_graphql`'s runtime works with hand-written `GraphQLRequest` subclasses too — but recommended for any non-trivial schema.
+- [mk_graphql_inspector](https://github.com/kishormainali/mk_graphql/blob/main/docs/mk_graphql_inspector/getting-started.md): an in-app traffic inspector (Alice/Chucker-style) added through `interceptors`, switched on per user by a feature flag.

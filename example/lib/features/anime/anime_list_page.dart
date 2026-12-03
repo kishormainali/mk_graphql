@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:auto_route/auto_route.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -15,7 +16,8 @@ class AnimeListPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return BlocProvider(
-      create: (_) => getIt<AnimeListBloc>()..add(const AnimeListEvent.started()),
+      create: (_) =>
+          getIt<AnimeListBloc>()..add(const AnimeListEvent.started()),
       child: const _AnimeListView(),
     );
   }
@@ -91,9 +93,9 @@ class _AnimeListViewState extends State<_AnimeListView> {
           IconButton(
             icon: const Icon(Icons.refresh_rounded),
             tooltip: 'Refetch page 1',
-            onPressed: () => context
-                .read<AnimeListBloc>()
-                .add(const AnimeListEvent.refreshed()),
+            onPressed: () => context.read<AnimeListBloc>().add(
+              const AnimeListEvent.refreshed(),
+            ),
           ),
         ],
       ),
@@ -109,17 +111,22 @@ class _AnimeListViewState extends State<_AnimeListView> {
               children: [
                 // 1. Search Bar
                 Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16.0,
+                    vertical: 8.0,
+                  ),
                   child: TextField(
                     controller: _searchController,
                     onChanged: _onSearchChanged,
                     style: const TextStyle(color: Colors.white),
                     decoration: InputDecoration(
-                      hintText: 'Search anime (e.g. Attack on Titan, Naruto)...',
+                      hintText:
+                          'Search anime (e.g. Attack on Titan, Naruto)...',
                       hintStyle: TextStyle(color: Colors.grey.shade500),
-                      prefixIcon:
-                          const Icon(Icons.search, color: Color(0xFF38BDF8)),
+                      prefixIcon: const Icon(
+                        Icons.search,
+                        color: Color(0xFF38BDF8),
+                      ),
                       suffixIcon: _searchController.text.isNotEmpty
                           ? IconButton(
                               icon: const Icon(Icons.clear, color: Colors.grey),
@@ -145,13 +152,19 @@ class _AnimeListViewState extends State<_AnimeListView> {
                   padding: const EdgeInsets.symmetric(horizontal: 16.0),
                   child: Row(
                     children: [
-                      const Icon(Icons.sort_rounded, size: 18, color: Colors.grey),
+                      const Icon(
+                        Icons.sort_rounded,
+                        size: 18,
+                        color: Colors.grey,
+                      ),
                       const SizedBox(width: 6),
                       DropdownButton<MediaSort>(
                         value: state.currentSort,
                         dropdownColor: const Color(0xFF1E293B),
-                        style:
-                            const TextStyle(color: Color(0xFF38BDF8), fontSize: 13),
+                        style: const TextStyle(
+                          color: Color(0xFF38BDF8),
+                          fontSize: 13,
+                        ),
                         underline: const SizedBox.shrink(),
                         items: const [
                           DropdownMenuItem(
@@ -173,9 +186,9 @@ class _AnimeListViewState extends State<_AnimeListView> {
                         ],
                         onChanged: (val) {
                           if (val != null && val != state.currentSort) {
-                            context
-                                .read<AnimeListBloc>()
-                                .add(AnimeListEvent.sortChanged(val));
+                            context.read<AnimeListBloc>().add(
+                              AnimeListEvent.sortChanged(val),
+                            );
                           }
                         },
                       ),
@@ -189,9 +202,9 @@ class _AnimeListViewState extends State<_AnimeListView> {
                           icon: const Icon(Icons.close, size: 14),
                           label: Text('Clear "${state.selectedGenre}"'),
                           onPressed: () {
-                            context
-                                .read<AnimeListBloc>()
-                                .add(const AnimeListEvent.genreChanged(null));
+                            context.read<AnimeListBloc>().add(
+                              const AnimeListEvent.genreChanged(null),
+                            );
                           },
                         ),
                     ],
@@ -215,9 +228,12 @@ class _AnimeListViewState extends State<_AnimeListView> {
                           label: Text(genre),
                           labelStyle: TextStyle(
                             fontSize: 12,
-                            color: isSelected ? Colors.white : Colors.grey.shade400,
-                            fontWeight:
-                                isSelected ? FontWeight.bold : FontWeight.normal,
+                            color: isSelected
+                                ? Colors.white
+                                : Colors.grey.shade400,
+                            fontWeight: isSelected
+                                ? FontWeight.bold
+                                : FontWeight.normal,
                           ),
                           selected: isSelected,
                           selectedColor: const Color(0xFF0284C7),
@@ -228,9 +244,10 @@ class _AnimeListViewState extends State<_AnimeListView> {
                           ),
                           onSelected: (selected) {
                             context.read<AnimeListBloc>().add(
-                                  AnimeListEvent.genreChanged(
-                                      selected ? genre : null),
-                                );
+                              AnimeListEvent.genreChanged(
+                                selected ? genre : null,
+                              ),
+                            );
                           },
                         );
                       },
@@ -240,9 +257,7 @@ class _AnimeListViewState extends State<_AnimeListView> {
                 const SizedBox(height: 8),
 
                 // 4. Grid view displaying bloc items
-                Expanded(
-                  child: _buildGridContent(context, state),
-                ),
+                Expanded(child: _buildGridContent(context, state)),
               ],
             );
           },
@@ -265,8 +280,11 @@ class _AnimeListViewState extends State<_AnimeListView> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.error_outline,
-                  color: Colors.redAccent, size: 48),
+              const Icon(
+                Icons.error_outline,
+                color: Colors.redAccent,
+                size: 48,
+              ),
               const SizedBox(height: 12),
               Text(
                 'Failed to load anime: ${state.errorMessage}',
@@ -275,9 +293,9 @@ class _AnimeListViewState extends State<_AnimeListView> {
               ),
               const SizedBox(height: 16),
               ElevatedButton.icon(
-                onPressed: () => context
-                    .read<AnimeListBloc>()
-                    .add(const AnimeListEvent.started()),
+                onPressed: () => context.read<AnimeListBloc>().add(
+                  const AnimeListEvent.started(),
+                ),
                 icon: const Icon(Icons.refresh),
                 label: const Text('Try Again'),
               ),
@@ -317,8 +335,7 @@ class _AnimeListViewState extends State<_AnimeListView> {
             return const Card(
               color: Color(0xFF1E293B),
               child: Center(
-                child:
-                    CircularProgressIndicator(color: Color(0xFF38BDF8)),
+                child: CircularProgressIndicator(color: Color(0xFF38BDF8)),
               ),
             );
           }
@@ -375,8 +392,10 @@ class _AnimeCard extends StatelessWidget {
                       fit: BoxFit.cover,
                       errorBuilder: (context, error, stackTrace) => Container(
                         color: const Color(0xFF334155),
-                        child:
-                            const Icon(Icons.broken_image, color: Colors.grey),
+                        child: const Icon(
+                          Icons.broken_image,
+                          color: Colors.grey,
+                        ),
                       ),
                     )
                   else
@@ -392,18 +411,24 @@ class _AnimeCard extends StatelessWidget {
                       right: 8,
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 6, vertical: 2),
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
                           color: Colors.black.withValues(alpha: 0.75),
                           borderRadius: BorderRadius.circular(6),
                           border: Border.all(
-                              color: Colors.amber.withValues(alpha: 0.5)),
+                            color: Colors.amber.withValues(alpha: 0.5),
+                          ),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.star_rounded,
-                                color: Colors.amber, size: 14),
+                            const Icon(
+                              Icons.star_rounded,
+                              color: Colors.amber,
+                              size: 14,
+                            ),
                             const SizedBox(width: 2),
                             Text(
                               '$score%',
@@ -425,7 +450,9 @@ class _AnimeCard extends StatelessWidget {
                       left: 8,
                       child: Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 6, vertical: 2),
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
                         decoration: BoxDecoration(
                           color: const Color(0xFF0284C7).withValues(alpha: 0.9),
                           borderRadius: BorderRadius.circular(4),
@@ -467,8 +494,11 @@ class _AnimeCard extends StatelessWidget {
                     Row(
                       children: [
                         if (episodes != null) ...[
-                          Icon(Icons.video_library_rounded,
-                              size: 12, color: Colors.grey.shade400),
+                          Icon(
+                            Icons.video_library_rounded,
+                            size: 12,
+                            color: Colors.grey.shade400,
+                          ),
                           const SizedBox(width: 3),
                           Text(
                             '$episodes ep',

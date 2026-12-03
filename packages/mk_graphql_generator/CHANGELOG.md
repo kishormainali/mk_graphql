@@ -1,4 +1,4 @@
-## Unreleased
+## 2.1.0
 
 - New `build.yaml` option `max_selection_depth` (default 6): how many object levels deep a selection generated from the schema goes — schema requests, and operation fields written without a selection. Deeper fields used to be left out with no way to get them. Hand-written selections are unaffected.
 - A union member or interface implementer no longer uses up a level of that depth, so selections through a union or interface reach as deep as any other.

@@ -19,7 +19,7 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  mk_graphql_generator: ^2.0.0
+  mk_graphql_generator: ^2.1.0
   build_runner: ^2.16.0
   freezed: ^4.0.1
   json_serializable: ^6.14.1

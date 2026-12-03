@@ -173,7 +173,7 @@ Interceptors apply to queries, mutations and subscriptions alike. The `create` f
 
 ### Traffic inspector
 
-The upcoming `mk_graphql_inspector` package is built on this hook.
+[`mk_graphql_inspector`](../mk_graphql_inspector/getting-started.md) is built on this hook: add `inspector.link` to `interceptors` to record every call in an in-app inspector, switched on and off by a feature flag.
 
 ## Network security
 

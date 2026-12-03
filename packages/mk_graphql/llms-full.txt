@@ -699,9 +699,11 @@ class AnimeListBloc extends Bloc<AnimeListEvent, AnimeListState> {
 
 ## 9. Link Pipeline (only if you need to customize it)
 
-`mk_graphql` builds on `gql_link`'s `Link` abstraction. `GraphQLClient`'s constructor covers the common cases by building the pipeline internally — there is no way to hand it a fully custom pre-assembled chain except for the subscription branch (`subscriptionLink`). If you need a link the constructor doesn't expose (e.g. `BatchLink` as the terminating transport), use `gql_link`'s lower-level APIs directly instead of going through `GraphQLClient`.
+`mk_graphql` builds on `gql_link`'s `Link` abstraction. `GraphQLClient`'s constructor builds the pipeline internally. Add your own middleware with `interceptors` (below); replace the subscription branch with `subscriptionLink`. There is no way to hand it a fully pre-assembled chain: if you need a link the constructor doesn't expose (e.g. `BatchLink` as the terminating transport), use `gql_link`'s lower-level APIs directly instead of going through `GraphQLClient`.
 
-Default pipeline: `AuthLink? → TypenameLink? → LoggerLink → split(is-subscription?, WebSocketLink|SseLink, DioLink)`.
+Default pipeline: `AuthLink? → TypenameLink? → ...interceptors → LoggerLink → split(is-subscription?, WebSocketLink|SseLink, DioLink)`.
+
+- **`interceptors`** (1.7.0+) — `GraphQLClient(interceptors: [MyLink(), ...])` (also on `GraphQLClient.create`). Inserted after `TypenameLink` and before `LoggerLink`, in list order (first is outermost), so they see the final document and headers, including the retry after an auth refresh. Each must call `forward(request)` or answer the request itself. They apply to queries, mutations and subscriptions. `mk_graphql_inspector`'s `inspector.link` is one.
 
 - **`LoggerLink`** — configure via `GraphQLClient(loggerOptions: LoggerOptions(requestBody: true, responseBody: true, authHeader: false, redact: true, ...))`. Sits after `AuthLink`/`TypenameLink`, so it logs the final document/headers, including refresh/retry sequences.
 - **`DioLink`** — default HTTP transport. Handles multipart uploads automatically, supports cancellation.
@@ -709,6 +711,11 @@ Default pipeline: `AuthLink? → TypenameLink? → LoggerLink → split(is-subsc
 - **`SseLink`** — SSE transport for subscriptions, with the same auth-header/refresh semantics as `AuthLink` built in.
 - **`WebSocketLink`** — `graphql-ws`/`graphql-transport-ws` subscriptions with automatic reconnect/backoff.
 - **`BatchLink`** — batches multiple queries/mutations within `batchTimeout` (default 10ms) into one HTTP request, up to `maxBatchSize` (default 10).
+
+### Network security (1.7.0+, not on web)
+
+- **`sslPinning: SslPinning(sha256Fingerprints: {'AB:CD:...'}, enabled: ..., allowedHosts: {...})`** — pins the SHA-256 fingerprint of the server's DER **leaf** certificate, checked during the TLS handshake for HTTP, SSE, token refresh and `WebSocketLink`. Pinned hosts trust exactly the pinned fingerprint (no chain or expiry check), so ship the next certificate's fingerprint before rotating. `allowedHosts` defaults to the hosts of `url`/`wsUrl`/`sseUrl`; an explicit set matching none of them throws `ArgumentError`. `enabled` is read per request, so a feature flag applies to the next request. Cleartext URLs for a pinned host fail closed, and redirects are not followed on pinned hosts. A `subscriptionLink` you supply is not pinned. Throws `UnsupportedError` on web.
+- **`debugProxy: DebugProxy(host: '10.0.2.2', port: 8000)`** — routes HTTP, SSE and WebSocket traffic through a development proxy (HTTP Toolkit, Charles, mitmproxy). Forced to direct connections in release builds unless `allowInRelease: true`. A re-signing proxy is rejected for pinned hosts by design, so turn pinning off while proxying.
 
 ---
 

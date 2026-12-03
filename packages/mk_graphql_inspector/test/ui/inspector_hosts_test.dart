@@ -7,7 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mk_graphql_inspector/mk_graphql_inspector.dart';
 import 'package:mk_graphql_inspector/src/ui/inspector_theme.dart';
 
-import 'inspector_ui_test.dart' show Harness, begin, overlayButton;
+import 'inspector_ui_test.dart'
+    show Harness, begin, filter, overlayButton, selectFilter;
 
 Widget bareApp(Harness h) => WidgetsApp(
   color: const Color(0xFF000000),
@@ -84,6 +85,32 @@ void main() {
       ),
     );
     await walkThrough(t, h, []);
+  });
+
+  testWidgets('SDK MaterialApp host: filter dropdowns open and filter', (
+    t,
+  ) async {
+    final h = Harness();
+    begin(h.inspector, 'AQuery');
+    await t.pumpWidget(
+      sdk.MaterialApp(
+        navigatorKey: h.navKey,
+        builder: (context, child) => InspectorOverlay(
+          inspector: h.inspector,
+          navigatorKey: h.navKey,
+          child: child!,
+        ),
+        home: const sdk.Scaffold(body: Text('home')),
+      ),
+    );
+    await t.tap(overlayButton);
+    await t.pumpAndSettle();
+    await selectFilter(t, 'mutation');
+    expect(find.text('AQuery'), findsNothing);
+    await t.tap(filter('status'));
+    await t.pumpAndSettle();
+    expect(filter('pending'), findsOneWidget);
+    expect(t.takeException(), isNull);
   });
 
   testWidgets('host with only Directionality and MediaQuery', (t) async {

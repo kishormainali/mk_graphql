@@ -1,4 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+
+import 'dart:math' as math;
+
 import 'package:flutter/scheduler.dart';
 import 'package:gql/ast.dart' show OperationType;
 
@@ -152,9 +155,14 @@ class TimingBar extends StatelessWidget {
       height: 4,
       child: LayoutBuilder(
         builder: (context, box) {
-          final w = box.maxWidth;
-          final left = (start.clamp(0.0, 1.0)) * w;
-          final barW = (width.clamp(0.0, 1.0) * w).clamp(3.0, w - left);
+          final w = box.maxWidth.isFinite ? box.maxWidth : 0.0;
+          // A bar is at least 8 px (or the whole track, if shorter) so a
+          // short call still reads as a bar, not a dot. When that minimum
+          // does not fit after its start, the bar slides left to end at the
+          // track's end; it never overflows and never throws.
+          final minW = math.min(8.0, w);
+          final barW = (width.clamp(0.0, 1.0) * w).clamp(minW, w);
+          final left = (start.clamp(0.0, 1.0) * w).clamp(0.0, w - barW);
           return Stack(
             children: [
               Positioned.fill(
@@ -169,7 +177,7 @@ class TimingBar extends StatelessWidget {
                 left: left,
                 top: 0,
                 bottom: 0,
-                width: barW < 0 ? 0 : barW,
+                width: barW,
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     color: color,

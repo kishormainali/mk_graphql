@@ -20,6 +20,12 @@ enum GlyphKind {
 
   /// Chevron pointing left (back).
   chevronLeft,
+
+  /// Chevron pointing down (opens a menu).
+  chevronDown,
+
+  /// Check mark.
+  check,
 }
 
 /// A line icon drawn on a 24-unit grid with a 1.5 stroke, like lucide.
@@ -99,6 +105,16 @@ class _GlyphPainter extends CustomPainter {
           ..moveTo(15, 6)
           ..lineTo(9, 12)
           ..lineTo(15, 18);
+      case GlyphKind.chevronDown:
+        path
+          ..moveTo(6, 9)
+          ..lineTo(12, 15)
+          ..lineTo(18, 9);
+      case GlyphKind.check:
+        path
+          ..moveTo(5, 12)
+          ..lineTo(10, 17)
+          ..lineTo(19, 7);
     }
     canvas.drawPath(path, paint);
   }

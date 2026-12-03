@@ -47,6 +47,9 @@ class _InspectorListPageState extends State<InspectorListPage>
   String? _screen;
   InspectedCall? _selected;
 
+  /// Visits whose calls are hidden, by visit id.
+  final Set<int> _collapsed = <int>{};
+
   @override
   void initState() {
     super.initState();
@@ -257,6 +260,12 @@ class _InspectorListPageState extends State<InspectorListPage>
         calls: calls,
         dense: wide,
         selected: _selected,
+        collapsed: _collapsed,
+        onToggle: (id) => setState(
+          () => _collapsed.contains(id)
+              ? _collapsed.remove(id)
+              : _collapsed.add(id),
+        ),
         onOpen: (c) =>
             wide ? setState(() => _selected = c) : _openSheet(context, c),
       );
@@ -492,28 +501,49 @@ class _Filters extends StatelessWidget {
             onChanged: onQuery,
           ),
           const SizedBox(height: 12),
-          Wrap(
-            spacing: 4,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
+          Row(
             children: [
-              for (final t in OperationType.values)
-                _Toggle(
-                  label: typeLabel(t),
-                  selected: types.contains(t),
-                  onTap: () => onType(t),
-                ),
+              _FilterMenu(
+                name: 'type',
+                label: switch (types.length) {
+                  0 => 'Type',
+                  1 => typeLabel(types.first),
+                  final n => '$n types',
+                },
+                active: types.isNotEmpty,
+                closeOnSelect: false,
+                options: [
+                  for (final t in OperationType.values)
+                    _FilterOption(
+                      label: typeLabel(t),
+                      selected: types.contains(t),
+                      onSelect: () => onType(t),
+                    ),
+                ],
+              ),
               const SizedBox(width: 8),
-              for (final s in _StatusFilter.values)
-                _Toggle(
-                  label: switch (s) {
-                    _StatusFilter.all => 'All',
-                    _StatusFilter.failed => 'Failed',
-                    _StatusFilter.pending => 'Pending',
-                  },
-                  selected: status == s,
-                  onTap: () => onStatus(s),
-                ),
+              _FilterMenu(
+                name: 'status',
+                label: switch (status) {
+                  _StatusFilter.all => 'Status',
+                  _StatusFilter.failed => 'Failed',
+                  _StatusFilter.pending => 'Pending',
+                },
+                active: status != _StatusFilter.all,
+                closeOnSelect: true,
+                options: [
+                  for (final s in _StatusFilter.values)
+                    _FilterOption(
+                      label: switch (s) {
+                        _StatusFilter.all => 'All',
+                        _StatusFilter.failed => 'Failed',
+                        _StatusFilter.pending => 'Pending',
+                      },
+                      selected: status == s,
+                      onSelect: () => onStatus(s),
+                    ),
+                ],
+              ),
             ],
           ),
           if (screen != null) ...[
@@ -544,50 +574,136 @@ class _Filters extends StatelessWidget {
   }
 }
 
-class _Toggle extends StatelessWidget {
-  const _Toggle({
+/// One choice in a [_FilterMenu].
+class _FilterOption {
+  const _FilterOption({
     required this.label,
     required this.selected,
-    required this.onTap,
+    required this.onSelect,
   });
 
   final String label;
   final bool selected;
-  final VoidCallback onTap;
+  final VoidCallback onSelect;
+}
+
+/// A compact dropdown button with a menu of [options].
+///
+/// Built on [MenuAnchor], which draws its menu from this widget's own
+/// context, so the menu stays inside [InspectorScope]. Route-based menus
+/// (`PopupMenuButton`, `DropdownButton`) build in the host's navigator,
+/// which has no `material_ui` localizations under an SDK `MaterialApp`.
+class _FilterMenu extends StatelessWidget {
+  const _FilterMenu({
+    required this.name,
+    required this.label,
+    required this.active,
+    required this.closeOnSelect,
+    required this.options,
+  });
+
+  /// Used for the keys: `inspector-filter-<name>` on the button and
+  /// `inspector-filter-<option>` on each option.
+  final String name;
+
+  /// Button text: the current choice.
+  final String label;
+
+  /// Whether a filter other than the default is set.
+  final bool active;
+
+  /// Single-choice menus close on select; multi-choice menus stay open.
+  final bool closeOnSelect;
+
+  final List<_FilterOption> options;
 
   @override
   Widget build(BuildContext context) {
     final p = InspectorPalette.of(context);
-    return Semantics(
-      key: ValueKey('inspector-filter-${label.toLowerCase()}'),
-      button: true,
-      selected: selected,
-      child: Material(
-        color: selected ? p.raised : Colors.transparent,
+    return MenuAnchor(
+      alignmentOffset: const Offset(0, 4),
+      style: MenuStyle(
+        backgroundColor: WidgetStatePropertyAll(p.surface),
+        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+        elevation: const WidgetStatePropertyAll(8),
+        shadowColor: WidgetStatePropertyAll(
+          Colors.black.withValues(
+            alpha: p.brightness == Brightness.dark ? 0.5 : 0.12,
+          ),
+        ),
+        padding: const WidgetStatePropertyAll(EdgeInsets.all(4)),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(10),
+            side: BorderSide(color: p.hairline),
+          ),
+        ),
+      ),
+      menuChildren: [
+        for (final o in options)
+          MenuItemButton(
+            key: ValueKey('inspector-filter-${o.label.toLowerCase()}'),
+            closeOnActivate: closeOnSelect,
+            onPressed: o.onSelect,
+            style: ButtonStyle(
+              minimumSize: const WidgetStatePropertyAll(Size(168, 36)),
+              padding: const WidgetStatePropertyAll(
+                EdgeInsets.symmetric(horizontal: 8),
+              ),
+              shape: WidgetStatePropertyAll(
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+              ),
+              overlayColor: WidgetStatePropertyAll(
+                p.text.withValues(alpha: 0.05),
+              ),
+            ),
+            leadingIcon: SizedBox(
+              width: 16,
+              child: o.selected
+                  ? Glyph(GlyphKind.check, size: 16, color: p.accent)
+                  : null,
+            ),
+            child: Text(
+              o.label,
+              style: TextStyle(
+                fontSize: 14,
+                height: 20 / 14,
+                fontWeight: o.selected ? FontWeight.w500 : FontWeight.w400,
+                color: p.text,
+              ),
+            ),
+          ),
+      ],
+      builder: (context, controller, _) => Material(
+        key: ValueKey('inspector-filter-$name'),
+        color: active ? p.raised : Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(6),
-          side: BorderSide(color: selected ? p.hairline : Colors.transparent),
+          borderRadius: BorderRadius.circular(8),
+          side: BorderSide(color: p.hairline),
         ),
         child: InkWell(
-          borderRadius: BorderRadius.circular(6),
-          onTap: onTap,
-          // Center with widthFactor 1 keeps the toggle as wide as its label;
-          // an aligned Container would fill the whole Wrap row.
+          borderRadius: BorderRadius.circular(8),
+          onTap: () =>
+              controller.isOpen ? controller.close() : controller.open(),
           child: SizedBox(
-            height: 28,
+            height: 32,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              child: Center(
-                widthFactor: 1,
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 13,
-                    height: 18 / 13,
-                    fontWeight: selected ? FontWeight.w500 : FontWeight.w400,
-                    color: selected ? p.text : p.textSecondary,
+              padding: const EdgeInsets.only(left: 12, right: 8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 13,
+                      height: 18 / 13,
+                      fontWeight: active ? FontWeight.w500 : FontWeight.w400,
+                      color: active ? p.text : p.textSecondary,
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 4),
+                  Glyph(GlyphKind.chevronDown, size: 16, color: p.textMuted),
+                ],
               ),
             ),
           ),
@@ -650,13 +766,25 @@ class _CallList extends StatelessWidget {
     required this.calls,
     required this.dense,
     required this.selected,
+    required this.collapsed,
+    required this.onToggle,
     required this.onOpen,
   });
 
   final List<InspectedCall> calls;
   final bool dense;
   final InspectedCall? selected;
+
+  /// Visit ids whose calls are hidden.
+  final Set<int> collapsed;
+
+  /// Collapses or expands a visit.
+  final ValueChanged<int> onToggle;
+
   final ValueChanged<InspectedCall> onOpen;
+
+  /// Key of a visit in [collapsed]; calls made with no screen share `-1`.
+  static int keyOf(VisitGroup g) => g.visitId ?? -1;
 
   @override
   Widget build(BuildContext context) {
@@ -667,25 +795,100 @@ class _CallList extends StatelessWidget {
       itemCount: sections.length,
       itemBuilder: (context, i) {
         final s = sections[i];
+        final group = s.group;
+        final isCollapsed = group != null && collapsed.contains(keyOf(group));
+        void toggle() => onToggle(keyOf(group!));
         if (dense) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (s.group != null) _VisitHeader(group: s.group!, now: now),
-              for (final placed in s.calls)
-                _DenseRow(
-                  placed: placed,
-                  selected: identical(placed.call, selected),
-                  onTap: () => onOpen(placed.call),
+              if (group != null)
+                _VisitHeader(
+                  group: group,
+                  now: now,
+                  collapsed: isCollapsed,
+                  onToggle: toggle,
                 ),
+              _Collapsible(
+                collapsed: isCollapsed,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final placed in s.calls)
+                      _DenseRow(
+                        placed: placed,
+                        selected: identical(placed.call, selected),
+                        onTap: () => onOpen(placed.call),
+                      ),
+                  ],
+                ),
+              ),
             ],
           );
         }
-        return _VisitCard(section: s, now: now, onOpen: onOpen);
+        return _VisitCard(
+          section: s,
+          now: now,
+          collapsed: isCollapsed,
+          onToggle: group == null ? null : toggle,
+          onOpen: onOpen,
+        );
       },
     );
   }
 }
+
+/// Hides [child] with a short size animation when [collapsed].
+class _Collapsible extends StatelessWidget {
+  const _Collapsible({required this.collapsed, required this.child});
+
+  final bool collapsed;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ClipRect(
+    child: AnimatedSize(
+      duration: const Duration(milliseconds: 220),
+      curve: const Cubic(0.22, 1, 0.36, 1),
+      alignment: Alignment.topCenter,
+      child: collapsed ? const SizedBox(width: double.infinity) : child,
+    ),
+  );
+}
+
+/// Chevron that points down when open and right when collapsed.
+class _Chevron extends StatelessWidget {
+  const _Chevron({required this.collapsed});
+
+  final bool collapsed;
+
+  @override
+  Widget build(BuildContext context) => AnimatedRotation(
+    turns: collapsed ? -0.25 : 0,
+    duration: const Duration(milliseconds: 180),
+    curve: const Cubic(0.22, 1, 0.36, 1),
+    child: Glyph(
+      GlyphKind.chevronDown,
+      size: 16,
+      color: InspectorPalette.of(context).textMuted,
+    ),
+  );
+}
+
+/// Makes a visit header a toggle for its calls, for taps and screen
+/// readers.
+Widget _visitToggle({
+  required VisitGroup group,
+  required bool collapsed,
+  required VoidCallback onToggle,
+  required Widget child,
+}) => Semantics(
+  key: ValueKey('inspector-visit-${_CallList.keyOf(group)}'),
+  button: true,
+  expanded: !collapsed,
+  label: '${collapsed ? 'Expand' : 'Collapse'} ${group.screen ?? 'No screen'}',
+  child: InkWell(onTap: onToggle, child: child),
+);
 
 /// Visit meta: `HH:mm:ss · 3 calls · 1 failed · 840 ms`.
 Widget _visitMeta(BuildContext context, VisitGroup group, DateTime now) {
@@ -715,37 +918,51 @@ Widget _visitMeta(BuildContext context, VisitGroup group, DateTime now) {
 
 /// Section header of the dense list.
 class _VisitHeader extends StatelessWidget {
-  const _VisitHeader({required this.group, required this.now});
+  const _VisitHeader({
+    required this.group,
+    required this.now,
+    required this.collapsed,
+    required this.onToggle,
+  });
 
   final VisitGroup group;
   final DateTime now;
+  final bool collapsed;
+  final VoidCallback onToggle;
 
   @override
   Widget build(BuildContext context) {
     final p = InspectorPalette.of(context);
-    return Container(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: p.hairline)),
-      ),
-      child: Row(
-        children: [
-          Flexible(
-            child: Text(
-              group.screen ?? 'No screen',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.titleSmall,
+    return _visitToggle(
+      group: group,
+      collapsed: collapsed,
+      onToggle: onToggle,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 14, 16, 8),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: p.hairline)),
+        ),
+        child: Row(
+          children: [
+            _Chevron(collapsed: collapsed),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                group.screen ?? 'No screen',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
             ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: _visitMeta(context, group, now),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: _visitMeta(context, group, now),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -842,11 +1059,18 @@ class _VisitCard extends StatelessWidget {
   const _VisitCard({
     required this.section,
     required this.now,
+    required this.collapsed,
+    required this.onToggle,
     required this.onOpen,
   });
 
   final _Section section;
   final DateTime now;
+  final bool collapsed;
+
+  /// `null` for the untracked group, which has no header.
+  final VoidCallback? onToggle;
+
   final ValueChanged<InspectedCall> onOpen;
 
   @override
@@ -865,26 +1089,47 @@ class _VisitCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (group != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      group.screen ?? 'No screen',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                    const SizedBox(height: 2),
-                    _visitMeta(context, group, now),
-                  ],
+            if (group != null && onToggle != null)
+              _visitToggle(
+                group: group,
+                collapsed: collapsed,
+                onToggle: onToggle!,
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(12, 12, 12, collapsed ? 12 : 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              group.screen ?? 'No screen',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleSmall,
+                            ),
+                            const SizedBox(height: 2),
+                            _visitMeta(context, group, now),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      _Chevron(collapsed: collapsed),
+                    ],
+                  ),
                 ),
               ),
-            for (final placed in section.calls)
-              _CardRow(placed: placed, onTap: () => onOpen(placed.call)),
-            const SizedBox(height: 4),
+            _Collapsible(
+              collapsed: collapsed,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final placed in section.calls)
+                    _CardRow(placed: placed, onTap: () => onOpen(placed.call)),
+                  const SizedBox(height: 4),
+                ],
+              ),
+            ),
           ],
         ),
       ),

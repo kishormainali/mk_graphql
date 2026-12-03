@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gql/ast.dart' show OperationType;
 import 'package:mk_graphql_inspector/mk_graphql_inspector.dart';
+import 'package:mk_graphql_inspector/src/ui/ui_helpers.dart' show TimingBar;
 
 InspectedCall begin(
   MkGraphQLInspector i,
@@ -60,6 +61,17 @@ Finder inView(Finder f) =>
     find.descendant(of: find.byType(InspectorCallView), matching: f);
 
 Finder filter(String label) => find.byKey(ValueKey('inspector-filter-$label'));
+
+/// Picks [option] in the Type or Status dropdown, opening it first.
+Future<void> selectFilter(WidgetTester t, String option) async {
+  const types = {'query', 'mutation', 'subscription'};
+  if (filter(option).evaluate().isEmpty) {
+    await t.tap(filter(types.contains(option) ? 'type' : 'status'));
+    await t.pumpAndSettle();
+  }
+  await t.tap(filter(option));
+  await t.pumpAndSettle();
+}
 
 Future<void> openList(WidgetTester t, Harness h) async {
   await t.pumpWidget(h.app(home: InspectorListPage(inspector: h.inspector)));
@@ -238,37 +250,59 @@ void main() {
       begin(h.inspector, 'S1', type: OperationType.subscription);
       await openList(t, h);
 
-      await t.tap(filter('mutation'));
-      await t.pump();
+      await selectFilter(t, 'mutation');
       expect(find.text('Q1'), findsNothing);
       expect(find.text('M1'), findsOneWidget);
       expect(find.text('M2'), findsOneWidget);
+      expect(
+        find.descendant(of: filter('type'), matching: find.text('Mutation')),
+        findsOneWidget,
+        reason: 'the button shows the choice',
+      );
 
-      await t.tap(filter('failed'));
-      await t.pump();
+      await selectFilter(t, 'failed');
       expect(find.text('M1'), findsOneWidget);
       expect(find.text('M2'), findsOneWidget);
+      expect(
+        find.descendant(of: filter('status'), matching: find.text('Failed')),
+        findsOneWidget,
+      );
 
-      await t.tap(filter('mutation'));
-      await t.tap(filter('pending'));
-      await t.pump();
+      await selectFilter(t, 'mutation');
+      await selectFilter(t, 'pending');
       expect(find.text('S1'), findsOneWidget);
       expect(find.text('Q1'), findsNothing);
 
-      await t.tap(filter('all'));
-      await t.pump();
+      await selectFilter(t, 'all');
       expect(find.text('Q1'), findsOneWidget);
       expect(find.text('M1'), findsOneWidget);
+      expect(t.takeException(), isNull);
     });
 
-    testWidgets('filter toggles are as wide as their label', (t) async {
+    testWidgets('type menu stays open for several picks', (t) async {
       final h = Harness();
       begin(h.inspector, 'A');
       await openList(t, h);
-      final query = t.getRect(filter('query'));
-      final mutation = t.getRect(filter('mutation'));
-      expect(query.width, lessThan(400));
-      expect(query.top, mutation.top, reason: 'toggles share one row');
+      await selectFilter(t, 'query');
+      expect(filter('mutation'), findsOneWidget, reason: 'still open');
+      await selectFilter(t, 'mutation');
+      expect(
+        find.descendant(of: filter('type'), matching: find.text('2 types')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('on a phone the two dropdowns share one row', (t) async {
+      t.view.physicalSize = const Size(402, 874);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      final h = Harness();
+      begin(h.inspector, 'A');
+      await openList(t, h);
+      final type = t.getRect(filter('type'));
+      final status = t.getRect(filter('status'));
+      expect(type.top, status.top);
+      expect(status.right <= 402 - 16, isTrue, reason: '$status');
     });
 
     testWidgets('clear empties the store and shows the empty state', (t) async {
@@ -514,6 +548,73 @@ void main() {
       expect(y('GetCharacters') < y('AnimeListRoute'), isTrue);
     });
 
+    Finder visit(int id) => find.byKey(ValueKey('inspector-visit-$id'));
+
+    for (final wide in [false, true]) {
+      testWidgets('${wide ? 'wide' : 'phone'}: a visit collapses and expands', (
+        t,
+      ) async {
+        if (wide) {
+          t.view.physicalSize = const Size(1200, 800);
+          t.view.devicePixelRatio = 1;
+          addTearDown(t.view.reset);
+        }
+        final h = Harness();
+        at(h.inspector, 'ListAnime', 'AnimeListRoute', 1, 120);
+        at(h.inspector, 'GetAnime', 'AnimeDetailsRoute', 2, 80);
+        at(h.inspector, 'GetCast', 'AnimeDetailsRoute', 2, 200);
+        await openList(t, h);
+        expect(find.text('GetAnime'), findsOneWidget);
+
+        await t.tap(visit(2));
+        await t.pumpAndSettle();
+        expect(find.text('GetAnime'), findsNothing);
+        expect(find.text('GetCast'), findsNothing);
+        // The collapsed header still summarises the visit.
+        expect(find.text('AnimeDetailsRoute'), findsOneWidget);
+        expect(find.textContaining('2 calls'), findsOneWidget);
+        // Other visits are untouched.
+        expect(find.text('ListAnime'), findsOneWidget);
+
+        await t.tap(visit(2));
+        await t.pumpAndSettle();
+        expect(find.text('GetAnime'), findsOneWidget);
+        expect(t.takeException(), isNull);
+      });
+    }
+
+    testWidgets('a new call in a collapsed visit keeps it collapsed', (
+      t,
+    ) async {
+      final h = Harness();
+      at(h.inspector, 'GetAnime', 'AnimeDetailsRoute', 2, 80);
+      await openList(t, h);
+      await t.tap(visit(2));
+      await t.pumpAndSettle();
+      at(h.inspector, 'GetCast', 'AnimeDetailsRoute', 2, 40);
+      await t.pumpAndSettle();
+      expect(find.text('GetCast'), findsNothing);
+      expect(find.textContaining('2 calls'), findsOneWidget);
+    });
+
+    testWidgets('visit headers announce their expanded state', (t) async {
+      final handle = t.ensureSemantics();
+      final h = Harness();
+      at(h.inspector, 'GetAnime', 'AnimeDetailsRoute', 2, 80);
+      await openList(t, h);
+      expect(
+        find.bySemanticsLabel(RegExp('^Collapse AnimeDetailsRoute')),
+        findsOneWidget,
+      );
+      await t.tap(visit(2));
+      await t.pumpAndSettle();
+      expect(
+        find.bySemanticsLabel(RegExp('^Expand AnimeDetailsRoute')),
+        findsOneWidget,
+      );
+      handle.dispose();
+    });
+
     testWidgets('search also matches the screen name', (t) async {
       final h = Harness();
       at(h.inspector, 'ListAnime', 'AnimeListRoute', 1, 120);
@@ -629,6 +730,66 @@ void main() {
       await t.pumpAndSettle();
       expect(find.byType(InspectorListPage), findsNothing);
       expect(t.takeException(), isNull);
+    });
+  });
+
+  group('timing bar', () {
+    Future<Rect> bar(
+      WidgetTester t,
+      double start,
+      double width,
+      double w,
+    ) async {
+      await t.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Center(
+            child: SizedBox(
+              width: w,
+              child: TimingBar(
+                start: start,
+                width: width,
+                color: const Color(0xFF000000),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(t.takeException(), isNull);
+      final track = t.getRect(find.byType(TimingBar));
+      final fill = t.getRect(
+        find
+            .descendant(
+              of: find.byType(TimingBar),
+              matching: find.byType(DecoratedBox),
+            )
+            .last,
+      );
+      return fill.shift(-track.topLeft);
+    }
+
+    testWidgets('a call at the very end of the axis does not throw', (t) async {
+      final r = await bar(t, 1.0, 0.0, 300);
+      expect(r.right, closeTo(300, 0.01));
+      expect(r.width, closeTo(8, 0.01));
+    });
+
+    testWidgets('a tiny call is still a bar, not a dot', (t) async {
+      final r = await bar(t, 0.5, 0.001, 300);
+      expect(r.width, closeTo(8, 0.01));
+      expect(r.left, closeTo(150, 0.01));
+    });
+
+    testWidgets('a track narrower than the minimum is filled', (t) async {
+      final r = await bar(t, 0.9, 0.5, 4);
+      expect(r.left, closeTo(0, 0.01));
+      expect(r.width, closeTo(4, 0.01));
+    });
+
+    testWidgets('out of range values are clamped', (t) async {
+      final r = await bar(t, -2, 5, 200);
+      expect(r.left, 0);
+      expect(r.width, closeTo(200, 0.01));
     });
   });
 

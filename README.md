@@ -42,7 +42,7 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  mk_graphql_generator: ^2.0.0
+  mk_graphql_generator: ^2.1.0
   build_runner: ^2.16.0
   freezed: ^4.0.1
   json_serializable: ^6.14.1
@@ -149,6 +149,10 @@ targets:
           # Schema-wide requests and models: all (default), none, or a list
           # of Query/Mutation/Subscription fields
           schema_operations: all
+          
+          # How deep selections generated from the schema go (default 6).
+          # Raise it for deeply nested types; dense schemas grow fast.
+          max_selection_depth: 6
           
           # Map custom GraphQL scalars to Dart types
           scalars:

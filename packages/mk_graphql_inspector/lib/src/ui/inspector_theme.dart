@@ -2,6 +2,32 @@ import 'package:material_ui/material_ui.dart';
 
 import '../model/inspected_call.dart';
 
+/// How the inspector picks light or dark, and its accent colour.
+enum InspectorThemeMode {
+  /// Follow the host app's theme: its brightness, and its primary colour as
+  /// the accent when that is readable on the inspector's surfaces. Falls back
+  /// to the platform brightness when the app has no Material theme.
+  app,
+
+  /// Follow the platform's light or dark setting, with the default accent.
+  system,
+
+  /// Always light, with the default accent.
+  light,
+
+  /// Always dark, with the default accent.
+  dark,
+}
+
+/// WCAG contrast ratio between two colours.
+double contrastRatio(Color a, Color b) {
+  final la = a.computeLuminance();
+  final lb = b.computeLuminance();
+  final hi = la > lb ? la : lb;
+  final lo = la > lb ? lb : la;
+  return (hi + 0.05) / (lo + 0.05);
+}
+
 /// Colours of the inspector UI: one graphite ramp, one accent and two
 /// semantic colours. The inspector always uses its own look, whatever the
 /// host app's theme, so a call reads the same in every app.
@@ -102,7 +128,19 @@ class InspectorPalette extends ThemeExtension<InspectorPalette> {
   };
 
   @override
-  InspectorPalette copyWith() => this;
+  InspectorPalette copyWith({Color? accent}) => InspectorPalette(
+    brightness: brightness,
+    deep: deep,
+    background: background,
+    surface: surface,
+    raised: raised,
+    text: text,
+    textSecondary: textSecondary,
+    textMuted: textMuted,
+    accent: accent ?? this.accent,
+    positive: positive,
+    negative: negative,
+  );
 
   @override
   InspectorPalette lerp(InspectorPalette? other, double t) =>
@@ -127,11 +165,18 @@ TextStyle inspectorMono(
   letterSpacing: 0,
 );
 
-/// The inspector's fixed theme for [brightness].
-ThemeData inspectorTheme(Brightness brightness) {
-  final p = brightness == Brightness.dark
+/// The inspector's theme for [brightness].
+///
+/// [accent], usually the host app's primary colour, replaces the default
+/// accent when it reaches a 3:1 contrast on the inspector's background, so
+/// selections and live calls stay visible whatever the app's brand colour.
+ThemeData inspectorTheme(Brightness brightness, {Color? accent}) {
+  var p = brightness == Brightness.dark
       ? InspectorPalette.dark
       : InspectorPalette.light;
+  if (accent != null && contrastRatio(accent, p.background) >= 3) {
+    p = p.copyWith(accent: accent);
+  }
   final scheme = ColorScheme(
     brightness: brightness,
     primary: p.accent,

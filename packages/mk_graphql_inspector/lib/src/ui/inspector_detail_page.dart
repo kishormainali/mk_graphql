@@ -74,6 +74,7 @@ class InspectorDetailPage extends StatelessWidget {
     return _CountsAsOpen(
       inspector: inspector,
       child: InspectorScope(
+        themeMode: inspector.themeMode,
         child: ScaffoldMessenger(
           child: Builder(
             builder: (context) => Scaffold(

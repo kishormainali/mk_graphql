@@ -115,6 +115,7 @@ class _InspectorListPageState extends State<InspectorListPage>
           child: child,
         ),
         pageBuilder: (sheetContext, _, _) => InspectorScope(
+          themeMode: widget.inspector.themeMode,
           child: _Sheet(
             palette: p,
             onClose: () => Navigator.of(sheetContext).pop(),
@@ -134,6 +135,7 @@ class _InspectorListPageState extends State<InspectorListPage>
   Widget build(BuildContext context) {
     final inspector = widget.inspector;
     return InspectorScope(
+      themeMode: inspector.themeMode,
       child: ListenableBuilder(
         listenable: Listenable.merge([
           inspector.store,

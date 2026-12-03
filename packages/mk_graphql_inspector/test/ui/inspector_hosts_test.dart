@@ -155,31 +155,137 @@ void main() {
     expect(Theme.of(ctx).brightness, Brightness.dark);
   });
 
-  testWidgets('inspector keeps its own look under a themed MaterialApp', (
-    t,
-  ) async {
-    final h = Harness();
-    begin(h.inspector, 'Themed');
-    final scheme = ColorScheme.fromSeed(seedColor: Colors.red);
-    await t.pumpWidget(
-      MaterialApp(
-        theme: ThemeData(colorScheme: scheme),
+  group('follows the app theme', () {
+    /// Opens the list page through the overlay and returns its theme.
+    Future<ThemeData> openUnder(WidgetTester t, Harness h, Widget app) async {
+      begin(h.inspector, 'Themed');
+      await t.pumpWidget(app);
+      await t.tap(overlayButton);
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      return Theme.of(t.element(find.byType(Scaffold).last));
+    }
+
+    Widget materialUiHost(Harness h, ThemeData theme) => MaterialApp(
+      theme: theme,
+      navigatorKey: h.navKey,
+      builder: (c, child) => InspectorOverlay(
+        inspector: h.inspector,
         navigatorKey: h.navKey,
-        builder: (c, child) => InspectorOverlay(
-          inspector: h.inspector,
-          navigatorKey: h.navKey,
-          child: child!,
-        ),
-        home: const SizedBox(),
+        child: child!,
       ),
+      home: const SizedBox(),
     );
-    final button = t.widget<Material>(overlayButton);
-    expect(button.color, InspectorPalette.light.raised);
-    await t.tap(overlayButton);
-    await t.pumpAndSettle();
-    final ctx = t.element(find.byType(Scaffold));
-    expect(Theme.of(ctx).colorScheme.primary, isNot(scheme.primary));
-    expect(Theme.of(ctx).colorScheme.primary, InspectorPalette.light.accent);
+
+    testWidgets('dark material_ui app on a light platform: dark inspector', (
+      t,
+    ) async {
+      t.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+      addTearDown(t.platformDispatcher.clearAllTestValues);
+      final h = Harness();
+      final scheme = ColorScheme.fromSeed(
+        seedColor: const Color(0xFF3DB4F2),
+        brightness: Brightness.dark,
+      );
+      final theme = await openUnder(
+        t,
+        h,
+        materialUiHost(h, ThemeData(colorScheme: scheme)),
+      );
+      expect(theme.brightness, Brightness.dark);
+      // The surfaces stay graphite; the accent is the app's primary.
+      expect(theme.scaffoldBackgroundColor, InspectorPalette.dark.background);
+      expect(theme.colorScheme.primary, scheme.primary);
+    });
+
+    testWidgets('dark SDK MaterialApp: dark inspector with its accent', (
+      t,
+    ) async {
+      t.platformDispatcher.platformBrightnessTestValue = Brightness.light;
+      addTearDown(t.platformDispatcher.clearAllTestValues);
+      final h = Harness();
+      final scheme = sdk.ColorScheme.fromSeed(
+        seedColor: const Color(0xFFE0A030),
+        brightness: Brightness.dark,
+      );
+      final theme = await openUnder(
+        t,
+        h,
+        sdk.MaterialApp(
+          theme: sdk.ThemeData(colorScheme: scheme),
+          navigatorKey: h.navKey,
+          builder: (c, child) => InspectorOverlay(
+            inspector: h.inspector,
+            navigatorKey: h.navKey,
+            child: child!,
+          ),
+          home: const SizedBox(),
+        ),
+      );
+      expect(theme.brightness, Brightness.dark);
+      expect(theme.colorScheme.primary, scheme.primary);
+    });
+
+    testWidgets('an unreadable brand colour keeps the default accent', (
+      t,
+    ) async {
+      final h = Harness();
+      // Near-black primary on the light graphite background is fine, but on
+      // the dark one it would vanish.
+      final theme = await openUnder(
+        t,
+        h,
+        materialUiHost(
+          h,
+          ThemeData(
+            colorScheme: const ColorScheme.dark(primary: Color(0xFF151517)),
+          ),
+        ),
+      );
+      expect(theme.brightness, Brightness.dark);
+      expect(theme.colorScheme.primary, InspectorPalette.dark.accent);
+    });
+
+    for (final (mode, platform, expected) in [
+      (InspectorThemeMode.light, Brightness.dark, Brightness.light),
+      (InspectorThemeMode.dark, Brightness.light, Brightness.dark),
+      (InspectorThemeMode.system, Brightness.dark, Brightness.dark),
+    ]) {
+      testWidgets('themeMode ${mode.name} overrides the app theme', (t) async {
+        t.platformDispatcher.platformBrightnessTestValue = platform;
+        addTearDown(t.platformDispatcher.clearAllTestValues);
+        final flag = ValueNotifier<bool>(true);
+        final inspector = MkGraphQLInspector(enabled: flag, themeMode: mode);
+        addTearDown(inspector.dispose);
+        final navKey = GlobalKey<NavigatorState>();
+        begin(inspector, 'X');
+        await t.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(
+              colorScheme: const ColorScheme.light(primary: Color(0xFF0050C0)),
+            ),
+            navigatorKey: navKey,
+            builder: (c, child) => InspectorOverlay(
+              inspector: inspector,
+              navigatorKey: navKey,
+              child: child!,
+            ),
+            home: const SizedBox(),
+          ),
+        );
+        await t.tap(overlayButton);
+        await t.pumpAndSettle();
+        final theme = Theme.of(t.element(find.byType(Scaffold).last));
+        expect(theme.brightness, expected);
+        expect(
+          theme.colorScheme.primary,
+          expected == Brightness.dark
+              ? InspectorPalette.dark.accent
+              : InspectorPalette.light.accent,
+          reason: 'overrides use the default accent',
+        );
+      });
+    }
   });
 
   testWidgets('overlay button exposes a semantics label', (t) async {

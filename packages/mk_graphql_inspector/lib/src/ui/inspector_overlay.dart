@@ -150,7 +150,10 @@ class _Button extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InspectorScope(child: Builder(builder: _buildButton));
+    return InspectorScope(
+      themeMode: inspector.themeMode,
+      child: Builder(builder: _buildButton),
+    );
   }
 
   Widget _buildButton(BuildContext context) {

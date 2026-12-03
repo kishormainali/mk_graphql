@@ -86,8 +86,7 @@ class _AnimeDetailsView extends StatelessWidget {
               return RefreshIndicator(
                 color: const Color(0xFF38BDF8),
                 backgroundColor: const Color(0xFF1E293B),
-                onRefresh: () =>
-                    context.read<AnimeDetailsCubit>().refetch(id),
+                onRefresh: () => context.read<AnimeDetailsCubit>().refetch(id),
                 child: CustomScrollView(
                   slivers: [
                     // Collapsible App Bar with Banner
@@ -104,15 +103,10 @@ class _AnimeDetailsView extends StatelessWidget {
                                 bannerUrl,
                                 fit: BoxFit.cover,
                                 errorBuilder: (context, error, stackTrace) =>
-                                    Container(
-                                  color: const Color(0xFF1E293B),
-                                ),
+                                    Container(color: const Color(0xFF1E293B)),
                               )
                             else if (coverUrl != null)
-                              Image.network(
-                                coverUrl,
-                                fit: BoxFit.cover,
-                              ),
+                              Image.network(coverUrl, fit: BoxFit.cover),
                             // Gradient overlays
                             Positioned.fill(
                               child: DecoratedBox(
@@ -139,7 +133,9 @@ class _AnimeDetailsView extends StatelessWidget {
                     SliverToBoxAdapter(
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 16.0, vertical: 12.0),
+                          horizontal: 16.0,
+                          vertical: 12.0,
+                        ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -157,8 +153,9 @@ class _AnimeDetailsView extends StatelessWidget {
                                       decoration: BoxDecoration(
                                         boxShadow: [
                                           BoxShadow(
-                                            color: Colors.black
-                                                .withValues(alpha: 0.5),
+                                            color: Colors.black.withValues(
+                                              alpha: 0.5,
+                                            ),
                                             blurRadius: 10,
                                             offset: const Offset(0, 4),
                                           ),
@@ -200,8 +197,9 @@ class _AnimeDetailsView extends StatelessWidget {
                                       if (titleNative != null &&
                                           titleNative.isNotEmpty)
                                         Padding(
-                                          padding:
-                                              const EdgeInsets.only(top: 2.0),
+                                          padding: const EdgeInsets.only(
+                                            top: 2.0,
+                                          ),
                                           child: Text(
                                             titleNative,
                                             style: TextStyle(
@@ -220,7 +218,8 @@ class _AnimeDetailsView extends StatelessWidget {
                                           if (media.status != null)
                                             _Badge(
                                               icon: Icons.info_outline,
-                                              color: media.status ==
+                                              color:
+                                                  media.status ==
                                                       MediaStatus.finished
                                                   ? const Color(0xFF10B981)
                                                   : Colors.amber,
@@ -252,8 +251,8 @@ class _AnimeDetailsView extends StatelessWidget {
                                 color: const Color(0xFF1E293B),
                                 borderRadius: BorderRadius.circular(16),
                                 border: Border.all(
-                                    color: Colors.white
-                                        .withValues(alpha: 0.05)),
+                                  color: Colors.white.withValues(alpha: 0.05),
+                                ),
                               ),
                               child: Row(
                                 mainAxisAlignment:
@@ -313,8 +312,7 @@ class _AnimeDetailsView extends StatelessWidget {
                                     ),
                                     side: BorderSide.none,
                                     shape: RoundedRectangleBorder(
-                                      borderRadius:
-                                          BorderRadius.circular(16),
+                                      borderRadius: BorderRadius.circular(16),
                                     ),
                                   );
                                 }).toList(),
@@ -413,10 +411,7 @@ class _StatItem extends StatelessWidget {
         const SizedBox(height: 4),
         Text(
           label,
-          style: TextStyle(
-            color: Colors.grey.shade500,
-            fontSize: 11,
-          ),
+          style: TextStyle(color: Colors.grey.shade500, fontSize: 11),
         ),
       ],
     );

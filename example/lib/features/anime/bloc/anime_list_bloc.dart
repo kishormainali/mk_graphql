@@ -13,8 +13,12 @@ export 'anime_list_state.dart';
 class AnimeListBloc extends Bloc<AnimeListEvent, AnimeListState> {
   final GraphQLClient _client;
 
-  late final GraphQLPaginator<GetAnimePageModel, GetAnimePageVars,
-      GetAnimePagePageMediaModel> _paginator;
+  late final GraphQLPaginator<
+    GetAnimePageModel,
+    GetAnimePageVars,
+    GetAnimePagePageMediaModel
+  >
+  _paginator;
 
   AnimeListBloc(this._client) : super(const AnimeListState()) {
     _initPaginator();
@@ -28,27 +32,33 @@ class AnimeListBloc extends Bloc<AnimeListEvent, AnimeListState> {
   }
 
   void _initPaginator() {
-    _paginator = GraphQLPaginator<GetAnimePageModel, GetAnimePageVars,
-        GetAnimePagePageMediaModel>.page(
-      client: _client,
-      initialRequest: GetAnimePageReq(
-        variables: GetAnimePageVars(
-          page: 1,
-          perPage: 20,
-          search: null,
-          genre: null,
-          sort: [MediaSort.popularityDesc],
-        ),
-      ),
-      getItems: (data) =>
-          data.page?.media?.whereType<GetAnimePagePageMediaModel>().toList() ??
-          [],
-      updatePage: (vars, nextPage) => vars.copyWith(page: nextPage),
-      initialPage: 1,
-      pageSize: 20,
-      getPage: (data) => data.page?.pageInfo?.currentPage,
-      hasNextPage: (data) => data.page?.pageInfo?.hasNextPage ?? false,
-    );
+    _paginator =
+        GraphQLPaginator<
+          GetAnimePageModel,
+          GetAnimePageVars,
+          GetAnimePagePageMediaModel
+        >.page(
+          client: _client,
+          initialRequest: GetAnimePageReq(
+            variables: GetAnimePageVars(
+              page: 1,
+              perPage: 20,
+              search: null,
+              genre: null,
+              sort: [MediaSort.popularityDesc],
+            ),
+          ),
+          getItems: (data) =>
+              data.page?.media
+                  ?.whereType<GetAnimePagePageMediaModel>()
+                  .toList() ??
+              [],
+          updatePage: (vars, nextPage) => vars.copyWith(page: nextPage),
+          initialPage: 1,
+          pageSize: 20,
+          getPage: (data) => data.page?.pageInfo?.currentPage,
+          hasNextPage: (data) => data.page?.pageInfo?.hasNextPage ?? false,
+        );
   }
 
   Future<void> _onStarted(
@@ -60,10 +70,7 @@ class AnimeListBloc extends Bloc<AnimeListEvent, AnimeListState> {
       final genresData = await _client.getGenres();
       final genres =
           genresData.genreCollection?.whereType<String>().toList() ?? [];
-      emit(state.copyWith(
-        availableGenres: genres,
-        isLoadingGenres: false,
-      ));
+      emit(state.copyWith(availableGenres: genres, isLoadingGenres: false));
     } catch (_) {
       emit(state.copyWith(isLoadingGenres: false));
     }
@@ -97,11 +104,13 @@ class AnimeListBloc extends Bloc<AnimeListEvent, AnimeListState> {
     AnimeListRefreshed event,
     Emitter<AnimeListState> emit,
   ) async {
-    emit(state.copyWith(
-      searchQuery: '',
-      selectedGenre: null,
-      currentSort: MediaSort.popularityDesc,
-    ));
+    emit(
+      state.copyWith(
+        searchQuery: '',
+        selectedGenre: null,
+        currentSort: MediaSort.popularityDesc,
+      ),
+    );
     await _paginator.refetch();
   }
 
@@ -134,8 +143,9 @@ class AnimeListBloc extends Bloc<AnimeListEvent, AnimeListState> {
       GetAnimePageVars(
         page: 1,
         perPage: 20,
-        search:
-            state.searchQuery.trim().isNotEmpty ? state.searchQuery.trim() : null,
+        search: state.searchQuery.trim().isNotEmpty
+            ? state.searchQuery.trim()
+            : null,
         genre: event.genre,
         sort: [state.currentSort],
       ),
@@ -153,8 +163,9 @@ class AnimeListBloc extends Bloc<AnimeListEvent, AnimeListState> {
       GetAnimePageVars(
         page: 1,
         perPage: 20,
-        search:
-            state.searchQuery.trim().isNotEmpty ? state.searchQuery.trim() : null,
+        search: state.searchQuery.trim().isNotEmpty
+            ? state.searchQuery.trim()
+            : null,
         genre: state.selectedGenre,
         sort: [event.sort],
       ),

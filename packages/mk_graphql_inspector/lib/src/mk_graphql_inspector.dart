@@ -7,6 +7,7 @@ import 'redaction/inspector_redaction.dart';
 import 'screen/screen_tracker.dart';
 import 'store/inspector_store.dart';
 import 'ui/inspector_list_page.dart';
+import 'ui/inspector_theme.dart';
 
 /// Feature-flag driven entry point of the traffic inspector.
 ///
@@ -44,6 +45,7 @@ class MkGraphQLInspector {
     int maxEntries = 500,
     bool clearOnDisable = true,
     this.endpoint,
+    this.themeMode = InspectorThemeMode.app,
   }) : _flag = enabled,
        _clearOnDisable = clearOnDisable,
        store = InspectorStore(maxEntries: maxEntries) {
@@ -68,6 +70,10 @@ class MkGraphQLInspector {
 
   /// The redaction rules applied to recorded traffic.
   final InspectorRedaction redaction;
+
+  /// How the inspector UI picks light or dark and its accent. By default it
+  /// follows the host app's theme.
+  final InspectorThemeMode themeMode;
 
   /// Where captured calls are kept.
   final InspectorStore store;

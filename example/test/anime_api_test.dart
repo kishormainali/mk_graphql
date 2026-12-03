@@ -47,8 +47,7 @@ void main() {
                             '__typename': 'MediaCoverImage',
                           },
                           'bannerImage': 'https://example.com/aot_banner.jpg',
-                          'description':
-                              'Centuries ago, mankind was almost slaughtered to extinction...',
+                          'description': 'Centuries ago, mankind was almost slaughtered to extinction...',
                           'status': 'FINISHED',
                           'episodes': 25,
                           'duration': 24,
@@ -61,8 +60,8 @@ void main() {
                           'seasonYear': 2013,
                           'format': 'TV',
                           '__typename': 'Media',
-                        }
-                      }
+                        },
+                      },
                     },
                   ),
                 );
@@ -117,8 +116,7 @@ void main() {
                                 '__typename': 'MediaTitle',
                               },
                               'coverImage': {
-                                'large':
-                                    'https://example.com/bebop_movie.jpg',
+                                'large': 'https://example.com/bebop_movie.jpg',
                                 'medium':
                                     'https://example.com/bebop_movie_m.jpg',
                                 'color': '#e45d3a',
@@ -133,8 +131,8 @@ void main() {
                             },
                           ],
                           '__typename': 'Page',
-                        }
-                      }
+                        },
+                      },
                     },
                   ),
                 );
@@ -178,14 +176,14 @@ void main() {
                                 'Action',
                                 'Adventure',
                                 'Comedy',
-                                'Sci-Fi'
+                                'Sci-Fi',
                               ],
                               '__typename': 'Media',
                             },
                           ],
                           '__typename': 'Page',
-                        }
-                      }
+                        },
+                      },
                     },
                   ),
                 );
@@ -218,25 +216,33 @@ void main() {
       expect(mediaList[0].averageScore, equals(86));
       expect(mediaList[0].genres, contains('Action'));
       expect(
-          mediaList[1].title!.romaji, equals('Cowboy Bebop: Tengoku no Tobira'));
+        mediaList[1].title!.romaji,
+        equals('Cowboy Bebop: Tengoku no Tobira'),
+      );
     });
 
     test('GraphQLPaginator.page accumulates results automatically', () async {
-      final paginator = GraphQLPaginator<GetAnimePageModel, GetAnimePageVars,
-          GetAnimePagePageMediaModel>.page(
-        client: client,
-        initialRequest: GetAnimePageReq(
-          variables: const GetAnimePageVars(page: 1, perPage: 2),
-        ),
-        getItems: (data) =>
-            data.page?.media?.whereType<GetAnimePagePageMediaModel>().toList() ??
-            [],
-        updatePage: (vars, nextPage) => vars.copyWith(page: nextPage),
-        initialPage: 1,
-        pageSize: 2,
-        getPage: (data) => data.page?.pageInfo?.currentPage,
-        hasNextPage: (data) => data.page?.pageInfo?.hasNextPage ?? false,
-      );
+      final paginator =
+          GraphQLPaginator<
+            GetAnimePageModel,
+            GetAnimePageVars,
+            GetAnimePagePageMediaModel
+          >.page(
+            client: client,
+            initialRequest: GetAnimePageReq(
+              variables: const GetAnimePageVars(page: 1, perPage: 2),
+            ),
+            getItems: (data) =>
+                data.page?.media
+                    ?.whereType<GetAnimePagePageMediaModel>()
+                    .toList() ??
+                [],
+            updatePage: (vars, nextPage) => vars.copyWith(page: nextPage),
+            initialPage: 1,
+            pageSize: 2,
+            getPage: (data) => data.page?.pageInfo?.currentPage,
+            hasNextPage: (data) => data.page?.pageInfo?.hasNextPage ?? false,
+          );
 
       // Initial state
       expect(paginator.items, isEmpty);
@@ -289,7 +295,9 @@ void main() {
       expect(anime.episodes, equals(25));
       expect(anime.status, equals(MediaStatus.finished));
       expect(
-          anime.genres, containsAll(['Action', 'Drama', 'Fantasy', 'Mystery']));
+        anime.genres,
+        containsAll(['Action', 'Drama', 'Fantasy', 'Mystery']),
+      );
     });
   });
 }

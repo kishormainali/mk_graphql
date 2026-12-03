@@ -24,26 +24,28 @@ void main() {
     );
   }
 
-  test('watchQuery(GetAnimeDetailsReq) sees the background refetch write',
-      () async {
-    final client = makeClient();
-    final req = const GetAnimeDetailsReq(variables: GetAnimeDetailsVars(id: 1));
-
-    final events = <GetAnimeDetailsModel?>[];
-    final sub = client.watchQuery(req).listen(events.add);
-
-    await Future.delayed(const Duration(milliseconds: 200));
-    await sub.cancel();
-    await client.dispose();
-
-    expect(events.length, greaterThanOrEqualTo(2));
-    expect(events.last?.media?.title?.romaji, 'Cowboy Bebop');
-  });
-
   test(
-      'invalidateQueries(operationNames: ["GetAnimeDetails"]) evicts and '
-      'background-refetches the actively-watched GetAnimeDetailsReq',
-      () async {
+    'watchQuery(GetAnimeDetailsReq) sees the background refetch write',
+    () async {
+      final client = makeClient();
+      final req = const GetAnimeDetailsReq(
+        variables: GetAnimeDetailsVars(id: 1),
+      );
+
+      final events = <GetAnimeDetailsModel?>[];
+      final sub = client.watchQuery(req).listen(events.add);
+
+      await Future.delayed(const Duration(milliseconds: 200));
+      await sub.cancel();
+      await client.dispose();
+
+      expect(events.length, greaterThanOrEqualTo(2));
+      expect(events.last?.media?.title?.romaji, 'Cowboy Bebop');
+    },
+  );
+
+  test('invalidateQueries(operationNames: ["GetAnimeDetails"]) evicts and '
+      'background-refetches the actively-watched GetAnimeDetailsReq', () async {
     final client = makeClient();
     final req = const GetAnimeDetailsReq(variables: GetAnimeDetailsVars(id: 1));
 
@@ -52,56 +54,69 @@ void main() {
     await Future.delayed(const Duration(milliseconds: 200));
 
     expect(
-        client.cache
-            .matchingQueryKeys(operationNames: const ['GetAnimeDetails']),
-        isNotEmpty,
-        reason: 'the cached details query must be discoverable by its '
-            'operation name for invalidateQueries(operationNames:) to find '
-            'it');
+      client.cache.matchingQueryKeys(operationNames: const ['GetAnimeDetails']),
+      isNotEmpty,
+      reason:
+          'the cached details query must be discoverable by its '
+          'operation name for invalidateQueries(operationNames:) to find '
+          'it',
+    );
 
     final eventsBeforeInvalidate = events.length;
-    await client.invalidateQueries(
-        operationNames: const ['GetAnimeDetails']);
+    await client.invalidateQueries(operationNames: const ['GetAnimeDetails']);
     await Future.delayed(const Duration(milliseconds: 200));
 
     await sub.cancel();
     await client.dispose();
 
-    expect(events.length, greaterThan(eventsBeforeInvalidate),
-        reason: 'invalidateQueries should have triggered a background '
-            'refetch that re-emitted to the active watcher');
+    expect(
+      events.length,
+      greaterThan(eventsBeforeInvalidate),
+      reason:
+          'invalidateQueries should have triggered a background '
+          'refetch that re-emitted to the active watcher',
+    );
   });
 
   test(
-      'invalidateQueries(types: ["Media"]) also evicts and '
-      'background-refetches the actively-watched GetAnimeDetailsReq — '
-      'the generated GetAnimeDetailsModel now round-trips __typename',
-      () async {
-    final client = makeClient();
-    final req = const GetAnimeDetailsReq(variables: GetAnimeDetailsVars(id: 1));
+    'invalidateQueries(types: ["Media"]) also evicts and '
+    'background-refetches the actively-watched GetAnimeDetailsReq — '
+    'the generated GetAnimeDetailsModel now round-trips __typename',
+    () async {
+      final client = makeClient();
+      final req = const GetAnimeDetailsReq(
+        variables: GetAnimeDetailsVars(id: 1),
+      );
 
-    final events = <GetAnimeDetailsModel?>[];
-    final sub = client.watchQuery(req).listen(events.add);
-    await Future.delayed(const Duration(milliseconds: 200));
+      final events = <GetAnimeDetailsModel?>[];
+      final sub = client.watchQuery(req).listen(events.add);
+      await Future.delayed(const Duration(milliseconds: 200));
 
-    expect(
+      expect(
         client.cache.matchingQueryKeys(types: const ['Media']),
         isNotEmpty,
-        reason: 'the cached details query must be discoverable by the '
+        reason:
+            'the cached details query must be discoverable by the '
             'Media __typename its result touched, for '
-            'invalidateQueries(types:) to find it');
+            'invalidateQueries(types:) to find it',
+      );
 
-    final eventsBeforeInvalidate = events.length;
-    await client.invalidateQueries(types: const ['Media']);
-    await Future.delayed(const Duration(milliseconds: 200));
+      final eventsBeforeInvalidate = events.length;
+      await client.invalidateQueries(types: const ['Media']);
+      await Future.delayed(const Duration(milliseconds: 200));
 
-    await sub.cancel();
-    await client.dispose();
+      await sub.cancel();
+      await client.dispose();
 
-    expect(events.length, greaterThan(eventsBeforeInvalidate),
-        reason: 'invalidateQueries should have triggered a background '
-            'refetch that re-emitted to the active watcher');
-  });
+      expect(
+        events.length,
+        greaterThan(eventsBeforeInvalidate),
+        reason:
+            'invalidateQueries should have triggered a background '
+            'refetch that re-emitted to the active watcher',
+      );
+    },
+  );
 }
 
 class _FakeAdapter implements HttpClientAdapter {

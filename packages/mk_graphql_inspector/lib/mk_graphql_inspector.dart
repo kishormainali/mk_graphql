@@ -22,3 +22,4 @@ export 'src/export/call_export.dart' show toCurl, toJson;
 export 'src/ui/inspector_detail_page.dart';
 export 'src/ui/inspector_list_page.dart';
 export 'src/ui/inspector_overlay.dart';
+export 'src/ui/inspector_theme.dart' show InspectorThemeMode;

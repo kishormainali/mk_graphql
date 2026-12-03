@@ -1,5 +1,7 @@
-// ignore_for_file: deprecated_member_use
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+// Most apps still use the SDK's Material, so one host test runs under it.
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart' as sdk;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mk_graphql_inspector/mk_graphql_inspector.dart';
@@ -47,7 +49,7 @@ Future<void> walkThrough(WidgetTester t, Harness h, List<String> clip) async {
   expect(find.byType(InspectorListPage), findsOneWidget);
   await t.tap(find.text('GetThing'));
   await t.pumpAndSettle();
-  expect(find.byType(InspectorDetailPage), findsOneWidget);
+  expect(find.byType(InspectorCallView), findsOneWidget);
   await t.tap(find.text('Request'));
   await t.pumpAndSettle();
   expect(find.textContaining('"a": 1'), findsOneWidget);
@@ -65,6 +67,22 @@ void main() {
   ) async {
     final h = Harness();
     await t.pumpWidget(bareApp(h));
+    await walkThrough(t, h, []);
+  });
+
+  testWidgets('SDK MaterialApp host: full flow', (t) async {
+    final h = Harness();
+    await t.pumpWidget(
+      sdk.MaterialApp(
+        navigatorKey: h.navKey,
+        builder: (context, child) => InspectorOverlay(
+          inspector: h.inspector,
+          navigatorKey: h.navKey,
+          child: child!,
+        ),
+        home: const sdk.Scaffold(body: Text('home')),
+      ),
+    );
     await walkThrough(t, h, []);
   });
 

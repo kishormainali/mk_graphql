@@ -75,7 +75,7 @@ void main() {
 
     await t.tap(find.text('GetThing'));
     await t.pumpAndSettle();
-    expect(find.byType(InspectorDetailPage), findsOneWidget);
+    expect(find.byType(InspectorCallView), findsOneWidget);
 
     await t.tap(find.byTooltip('Copy cURL'));
     await t.pump();

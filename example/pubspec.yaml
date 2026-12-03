@@ -6,8 +6,9 @@ publish_to: none
 resolution: workspace
 
 environment:
-  sdk: '>=3.11.0 <4.0.0'
-  flutter: '>=3.47.0'
+  # mk_graphql_inspector needs Flutter 3.50 (Dart 3.14).
+  sdk: '>=3.14.0 <4.0.0'
+  flutter: '>=3.50.0'
 
 dependencies:
   flutter:

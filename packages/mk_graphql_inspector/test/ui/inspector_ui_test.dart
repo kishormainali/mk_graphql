@@ -1,7 +1,6 @@
-// ignore_for_file: deprecated_member_use
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gql/ast.dart' show OperationType;
@@ -55,6 +54,10 @@ class Harness {
 }
 
 final overlayButton = find.byKey(const Key('inspector-overlay-button'));
+
+/// Finds [f] inside the open call view (sheet or panel) only.
+Finder inView(Finder f) =>
+    find.descendant(of: find.byType(InspectorCallView), matching: f);
 
 Finder filter(String label) => find.byKey(ValueKey('inspector-filter-$label'));
 
@@ -314,10 +317,10 @@ void main() {
         };
       h.inspector.store.update(c);
       await openDetail(t, h, 'GetUser');
-      expect(find.byType(InspectorDetailPage), findsOneWidget);
-      expect(find.text('42 ms'), findsOneWidget);
-      expect(find.text('OK'), findsOneWidget);
-      expect(find.textContaining('HTTP 200'), findsOneWidget);
+      expect(find.byType(InspectorCallView), findsOneWidget);
+      expect(inView(find.text('42 ms')), findsOneWidget);
+      expect(inView(find.text('OK')), findsOneWidget);
+      expect(inView(find.textContaining('HTTP 200')), findsOneWidget);
 
       // Request is the first tab.
       expect(find.text('https://api.test/graphql'), findsOneWidget);
@@ -353,14 +356,14 @@ void main() {
       final h = Harness();
       final c = begin(h.inspector, 'Slow');
       await openDetail(t, h, 'Slow');
-      expect(find.text('Pending'), findsOneWidget);
+      expect(inView(find.text('Pending')), findsOneWidget);
       c
         ..status = InspectedStatus.ok
         ..duration = const Duration(milliseconds: 9);
       h.inspector.store.update(c);
       await t.pump();
-      expect(find.text('OK'), findsOneWidget);
-      expect(find.text('9 ms'), findsOneWidget);
+      expect(inView(find.text('OK')), findsOneWidget);
+      expect(inView(find.text('9 ms')), findsOneWidget);
     });
 
     testWidgets('survives clear and keeps last known data', (t) async {
@@ -370,7 +373,7 @@ void main() {
       h.inspector.store.clear();
       await t.pump();
       expect(t.takeException(), isNull);
-      expect(find.text('Pending'), findsOneWidget);
+      expect(inView(find.text('Pending')), findsOneWidget);
     });
 
     testWidgets('empty fields say what is missing', (t) async {
@@ -629,6 +632,63 @@ void main() {
     });
   });
 
+  group('layouts', () {
+    testWidgets('phone: stats on top, a call opens in a sheet that closes', (
+      t,
+    ) async {
+      final h = Harness();
+      final c = begin(h.inspector, 'Fails', status: InspectedStatus.ok);
+      c
+        ..status = InspectedStatus.graphqlError
+        ..duration = const Duration(milliseconds: 120);
+      h.inspector.store.update(c);
+      begin(h.inspector, 'Works', status: InspectedStatus.ok).duration =
+          const Duration(milliseconds: 40);
+      await openList(t, h);
+      final stats = find.byKey(const Key('inspector-stats'));
+      expect(
+        find.descendant(of: stats, matching: find.text('2')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: stats, matching: find.text('1')),
+        findsOneWidget,
+        reason: 'one failed',
+      );
+      await t.tap(find.text('Fails'));
+      await t.pumpAndSettle();
+      expect(find.byType(InspectorCallView), findsOneWidget);
+      await t.tap(find.byTooltip('Close'));
+      await t.pumpAndSettle();
+      expect(find.byType(InspectorCallView), findsNothing);
+      expect(find.byType(InspectorListPage), findsOneWidget);
+    });
+
+    testWidgets('wide: the selected call shows beside the list', (t) async {
+      t.view.physicalSize = const Size(1200, 800);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      final h = Harness();
+      begin(h.inspector, 'First', status: InspectedStatus.ok);
+      begin(h.inspector, 'Second', status: InspectedStatus.ok);
+      await openList(t, h);
+      expect(find.text('Select a request'), findsOneWidget);
+      await t.tap(find.text('First'));
+      await t.pumpAndSettle();
+      expect(find.byType(InspectorCallView), findsOneWidget);
+      expect(inView(find.text('First')), findsOneWidget);
+      // Still on the list page, no route was pushed.
+      expect(find.text('Second'), findsOneWidget);
+      await t.tap(find.text('Second').first);
+      await t.pumpAndSettle();
+      expect(inView(find.text('Second')), findsOneWidget);
+      await t.tap(find.byTooltip('Clear'));
+      await t.pump();
+      expect(find.text('Select a request'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    });
+  });
+
   testWidgets('uses no icon font, so it renders in hosts without one', (
     t,
   ) async {
@@ -648,7 +708,7 @@ void main() {
     await t.tap(find.text('Iconless'));
     await t.pumpAndSettle();
     expect(find.byType(Icon), findsNothing);
-    expect(find.byTooltip('Back'), findsOneWidget);
+    expect(find.byTooltip('Close'), findsOneWidget);
   });
 
   testWidgets('layout at 320x568 has no overflow', (t) async {

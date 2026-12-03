@@ -1,7 +1,4 @@
-// The Flutter SDK still ships Material; the replacement package is not an SDK
-// dependency, so the deprecation is acknowledged here.
-// ignore_for_file: deprecated_member_use
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'inspector_theme.dart';
 

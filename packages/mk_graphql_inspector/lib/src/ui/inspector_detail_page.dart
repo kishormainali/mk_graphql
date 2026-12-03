@@ -1,24 +1,60 @@
-// The Flutter SDK still ships Material; the replacement package is not an SDK
-// dependency, so the deprecation is acknowledged here.
-// ignore_for_file: deprecated_member_use
-
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:gql/ast.dart' show OperationType;
 
 import '../export/call_export.dart';
 import '../mk_graphql_inspector.dart';
 import '../model/inspected_call.dart';
+import 'glyphs.dart';
 import 'inspector_scope.dart';
 import 'inspector_theme.dart';
 import 'ui_helpers.dart';
 
-/// Shows one [InspectedCall]: a summary with its duration and its place on
-/// the timeline of its screen visit, then Request, Response and (for
-/// subscriptions) Events tabs.
+Future<void> _copy(BuildContext context, String text, String label) async {
+  final messenger = ScaffoldMessenger.of(context);
+  await Clipboard.setData(ClipboardData(text: text));
+  if (!context.mounted) return;
+  messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text('Copied $label')));
+}
+
+/// "Copy cURL" and "Copy JSON" buttons for [call].
+List<Widget> _copyActions(
+  BuildContext context,
+  MkGraphQLInspector inspector,
+  InspectedCall call,
+) => [
+  Tooltip(
+    message: 'Copy cURL',
+    child: TextButton(
+      child: const Text('cURL'),
+      onPressed: () => _copy(
+        context,
+        toCurl(
+          call,
+          endpoint: inspector.endpoint ?? kPlaceholderEndpoint,
+          redaction: inspector.redaction,
+        ),
+        'cURL',
+      ),
+    ),
+  ),
+  const SizedBox(width: 4),
+  Tooltip(
+    message: 'Copy JSON',
+    child: TextButton(
+      child: const Text('JSON'),
+      onPressed: () => _copy(context, toJson(call), 'JSON'),
+    ),
+  ),
+];
+
+/// Shows one [InspectedCall] as a full page: the [InspectorCallView] under
+/// an app bar with a back button and the copy actions.
 ///
-/// Updates live while the call is pending. Keeps showing the last known data
-/// when the call is cleared or evicted from the store.
+/// The list page shows calls in a bottom sheet on phones and in a side panel
+/// on wide screens; push this page to show a call on its own.
 class InspectorDetailPage extends StatelessWidget {
   /// Creates the detail page for [call].
   const InspectorDetailPage({
@@ -33,14 +69,64 @@ class InspectorDetailPage extends StatelessWidget {
   /// The call to show.
   final InspectedCall call;
 
-  Future<void> _copy(BuildContext context, String text, String label) async {
-    final messenger = ScaffoldMessenger.of(context);
-    await Clipboard.setData(ClipboardData(text: text));
-    if (!context.mounted) return;
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text('Copied $label')));
+  @override
+  Widget build(BuildContext context) {
+    return _CountsAsOpen(
+      inspector: inspector,
+      child: InspectorScope(
+        child: ScaffoldMessenger(
+          child: Builder(
+            builder: (context) => Scaffold(
+              appBar: AppBar(
+                automaticallyImplyLeading: false,
+                leading: inspectorBackButton(context),
+                title: Text(
+                  call.operationName,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                actions: [
+                  ..._copyActions(context, inspector, call),
+                  const SizedBox(width: 8),
+                ],
+              ),
+              body: InspectorCallView(inspector: inspector, call: call),
+            ),
+          ),
+        ),
+      ),
+    );
   }
+}
+
+/// The detail of one [InspectedCall]: a summary with its duration, status
+/// and place on the timeline of its screen visit, then Request, Response
+/// and (for subscriptions) Events tabs.
+///
+/// With [showHeader] it also shows the operation name and the copy actions
+/// on top, for use inside a sheet or a panel; [onClose] adds a close button
+/// there. Updates live while the call is pending, and keeps showing the
+/// last known data when the call is cleared or evicted from the store.
+class InspectorCallView extends StatelessWidget {
+  /// Creates the view for [call].
+  const InspectorCallView({
+    super.key,
+    required this.inspector,
+    required this.call,
+    this.showHeader = false,
+    this.onClose,
+  });
+
+  /// The inspector the call belongs to.
+  final MkGraphQLInspector inspector;
+
+  /// The call to show.
+  final InspectedCall call;
+
+  /// Whether to show the name and copy actions on top.
+  final bool showHeader;
+
+  /// Called by the close button of the header; no button when `null`.
+  final VoidCallback? onClose;
 
   bool get _isSubscription =>
       call.operationType == OperationType.subscription ||
@@ -48,76 +134,77 @@ class InspectorDetailPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _CountsAsOpen(
-      inspector: inspector,
-      child: InspectorScope(
-        child: ScaffoldMessenger(child: Builder(builder: _buildPage)),
-      ),
-    );
-  }
-
-  Widget _buildPage(BuildContext context) {
+    final p = InspectorPalette.of(context);
     final tabs = [
       const Tab(text: 'Request', height: 44),
       const Tab(text: 'Response', height: 44),
       if (_isSubscription) const Tab(text: 'Events', height: 44),
     ];
-    return DefaultTabController(
+    Widget body = DefaultTabController(
+      key: ValueKey('inspector-call-view-${call.id}'),
       length: tabs.length,
-      child: Scaffold(
-        appBar: AppBar(
-          automaticallyImplyLeading: false,
-          leading: inspectorBackButton(context),
-          title: Text(call.operationName, overflow: TextOverflow.ellipsis),
-          actions: [
-            Tooltip(
-              message: 'Copy cURL',
-              child: TextButton(
-                child: const Text('cURL'),
-                onPressed: () => _copy(
-                  context,
-                  toCurl(
-                    call,
-                    endpoint: inspector.endpoint ?? kPlaceholderEndpoint,
-                    redaction: inspector.redaction,
-                  ),
-                  'cURL',
-                ),
+      child: ListenableBuilder(
+        listenable: inspector.store,
+        builder: (context, _) => NestedScrollView(
+          headerSliverBuilder: (context, _) => [
+            SliverToBoxAdapter(
+              child: _Summary(inspector: inspector, call: call),
+            ),
+            SliverPersistentHeader(
+              pinned: true,
+              delegate: _TabsHeader(
+                TabBar(isScrollable: true, tabs: tabs),
+                p.background,
               ),
             ),
-            const SizedBox(width: 4),
-            Tooltip(
-              message: 'Copy JSON',
-              child: TextButton(
-                child: const Text('JSON'),
-                onPressed: () => _copy(context, toJson(call), 'JSON'),
-              ),
-            ),
-            const SizedBox(width: 8),
           ],
+          body: TabBarView(
+            children: [
+              _Request(inspector: inspector, call: call),
+              _Response(call: call),
+              if (_isSubscription) _Events(call: call),
+            ],
+          ),
         ),
-        body: ListenableBuilder(
-          listenable: inspector.store,
-          builder: (context, _) => NestedScrollView(
-            headerSliverBuilder: (context, _) => [
-              SliverToBoxAdapter(
-                child: _Summary(inspector: inspector, call: call),
-              ),
-              SliverPersistentHeader(
-                pinned: true,
-                delegate: _TabsHeader(
-                  TabBar(isScrollable: true, tabs: tabs),
-                  InspectorPalette.of(context).background,
+      ),
+    );
+    if (!showHeader) return body;
+    // Inside a sheet or panel there is no page scaffold, so this view brings
+    // its own for the "Copied" snack bar.
+    return ScaffoldMessenger(
+      child: Scaffold(
+        backgroundColor: p.background,
+        body: Builder(
+          builder: (context) => Column(
+            children: [
+              Container(
+                height: 52,
+                padding: const EdgeInsets.only(left: 16, right: 8),
+                decoration: BoxDecoration(
+                  border: Border(bottom: BorderSide(color: p.hairline)),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        call.operationName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                    ),
+                    ..._copyActions(context, inspector, call),
+                    if (onClose != null)
+                      IconButton(
+                        tooltip: 'Close',
+                        icon: Glyph(GlyphKind.close, color: p.textSecondary),
+                        onPressed: onClose,
+                      ),
+                  ],
                 ),
               ),
+              Expanded(child: body),
             ],
-            body: TabBarView(
-              children: [
-                _Request(inspector: inspector, call: call),
-                _Response(call: call),
-                if (_isSubscription) _Events(call: call),
-              ],
-            ),
           ),
         ),
       ),
@@ -251,9 +338,8 @@ class _ErrorBox extends StatelessWidget {
         children: [
           Text(
             'Transport error',
-            style: Theme.of(
-              context,
-            ).textTheme.labelLarge?.copyWith(color: p.negative),
+            style: Theme.of(context).textTheme.labelLarge
+                ?.copyWith(color: p.negative),
           ),
           const SizedBox(height: 4),
           SelectableText(

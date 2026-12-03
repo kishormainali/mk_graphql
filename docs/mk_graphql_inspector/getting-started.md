@@ -12,6 +12,8 @@ dependencies:
   mk_graphql_inspector: ^0.1.0
 ```
 
+Requires Flutter 3.50 or later (Dart 3.14). The UI is built on [`material_ui`](https://pub.dev/packages/material_ui), Flutter's Material library outside the SDK; `mk_graphql` itself still supports Flutter 3.47.
+
 ## 1. Create the inspector and add its link
 
 ```dart
@@ -96,14 +98,16 @@ ElevatedButton(
 
 ## The screens
 
+The list page adapts to the screen. On phones each screen visit is a card and a call opens in a bottom sheet; from 840 logical pixels wide (tablets, desktop, web) calls are dense rows and the selected call shows in a panel beside the list. Both start with the number of calls, the failures and the 95th percentile duration of what the filters show.
+
 - **Timeline**: calls grouped under the screen visit that made them, newest visit first. Each group lists its calls oldest first as a waterfall on the visit's own time axis, so you can see request order, overlap and the slow one at a glance. Every row shows the operation type (`Q`, `M`, `S`), a status dot, the duration and the HTTP status. Search by operation or screen name, filter by type and by all/failed/pending, and clear everything with the trash button.
 - **Screens**: one row per screen with its number of visits, calls and failures, and its slowest call. Tap a screen to filter the timeline to it.
-- **Detail**: a summary with the status, the duration, the HTTP status and any transport error, plus the call's place on the timeline of its screen visit. Below it, *Request* has the endpoint, document, variables and headers, *Response* has `data` and GraphQL errors, and subscriptions get an *Events* tab with every received event.
+- **Detail** (sheet, panel, or `InspectorDetailPage` on its own): a summary with the status, the duration, the HTTP status and any transport error, plus the call's place on the timeline of its screen visit. Below it, *Request* has the endpoint, document, variables and headers, *Response* has `data` and GraphQL errors, and subscriptions get an *Events* tab with every received event.
 - **Export**: the detail page can copy the call as a `curl` command or as JSON. Both are built from the already-redacted data. The cURL command always uses `POST` and the `endpoint` you configured (a placeholder URL otherwise).
 
 ## Under any host
 
-The UI is self-contained and always uses its own graphite look, light or dark with the platform brightness, so a call reads the same in every app. It works under an SDK `MaterialApp`, a `material_ui` app, a `CupertinoApp` or a bare `WidgetsApp`; whatever else the host lacks (directionality, media query, overlay, Material localizations) is supplied internally.
+The UI is built on `material_ui` and is self-contained: it always uses its own graphite look, light or dark with the platform brightness, so a call reads the same in every app. It works under an SDK `MaterialApp`, a `material_ui` app, a `CupertinoApp` or a bare `WidgetsApp`; whatever else the host lacks (directionality, media query, overlay, `material_ui` localizations) is supplied internally. It draws its few icons itself, so it does not need the MaterialIcons font (`uses-material-design`).
 
 ## Cleaning up
 

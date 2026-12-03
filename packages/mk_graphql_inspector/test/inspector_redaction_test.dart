@@ -202,16 +202,14 @@ void main() {
     });
 
     test('non-encodable values become strings without throwing', () {
-      final out =
-          r.json({
-                'o': _Opaque(),
-                'b': Uint8List.fromList([1, 2]),
-                's': const Stream<int>.empty(),
-                'd': DateTime.utc(2020),
-                'n': 1,
-                'x': true,
-              })
-              as Map;
+      final out = r.json({
+        'o': _Opaque(),
+        'b': Uint8List.fromList([1, 2]),
+        's': const Stream<int>.empty(),
+        'd': DateTime.utc(2020),
+        'n': 1,
+        'x': true,
+      }) as Map;
       expect(out['o'], 'opaque!');
       expect(out['b'], isA<String>());
       expect(out['s'], isA<String>());

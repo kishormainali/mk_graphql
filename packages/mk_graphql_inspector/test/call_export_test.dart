@@ -267,18 +267,18 @@ void main() {
     });
 
     test('nulls for missing duration and httpStatus', () {
-      final m =
-          jsonDecode(toJson(_call(duration: null, httpStatus: null)))
-              as Map<String, dynamic>;
+      final m = jsonDecode(
+        toJson(_call(duration: null, httpStatus: null)),
+      ) as Map<String, dynamic>;
       expect(m['durationMs'], isNull);
       expect(m['httpStatus'], isNull);
     });
 
     test('timestamps are emitted in UTC', () {
       final local = DateTime.fromMillisecondsSinceEpoch(0);
-      final m =
-          jsonDecode(toJson(_call(events: [InspectedEvent(at: local)])))
-              as Map<String, dynamic>;
+      final m = jsonDecode(
+        toJson(_call(events: [InspectedEvent(at: local)])),
+      ) as Map<String, dynamic>;
       expect(m['startedAt'], endsWith('Z'));
       expect((m['events'] as List).single['at'], '1970-01-01T00:00:00.000Z');
     });

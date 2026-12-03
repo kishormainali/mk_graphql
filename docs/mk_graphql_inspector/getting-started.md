@@ -52,9 +52,38 @@ MaterialApp(
 
 With `auto_route` use the router's own key instead: `navigatorKey: appRouter.navigatorKey`. Without a `navigatorKey` the overlay falls back to the nearest enclosing navigator and does nothing if there is none.
 
-The button shows a badge with the number of recorded calls. Drag it to move it; `initialAlignment` sets where it starts.
+The handle shows a status dot and the number of recorded calls. The dot turns red once a call has failed and blue while one is running. Drag it to move it; `initialAlignment` sets where it starts.
 
-## 3. Or open it yourself
+## 3. Track screens
+
+Add the inspector's navigator observer so every call is grouped by the screen that made it:
+
+```dart
+MaterialApp(
+  navigatorObservers: [inspector.navigatorObserver()],
+  // ...
+);
+```
+
+With `auto_route`, pass it through the router config. auto_route asks for a fresh list per navigator, and an observer can belong to one navigator only, so create a new one each time:
+
+```dart
+MaterialApp.router(
+  routerConfig: appRouter.config(
+    navigatorObservers: () => [inspector.navigatorObserver()],
+  ),
+);
+```
+
+A screen is named after its `RouteSettings.name` (auto_route uses the route's name, such as `AnimeDetailsRoute`), falling back to the route's type. Dialogs and bottom sheets keep the screen below them, and the inspector's own pages are never counted. Each time a screen becomes the current one a new *visit* starts, so opening the same screen twice gives two groups. For navigation that does not go through a `Navigator` (tabs, page views, a custom router), set the screen yourself:
+
+```dart
+inspector.setScreen('Checkout');
+```
+
+Without screen tracking the inspector still records everything; the list is then a single flat timeline.
+
+## 4. Or open it yourself
 
 ```dart
 ElevatedButton(
@@ -67,13 +96,14 @@ ElevatedButton(
 
 ## The screens
 
-- **List**: newest calls first, with a status indicator, operation type and name. Search by operation name, filter by `query`/`mutation`/`subscription` and by ok/error/pending, and clear everything with the trash button.
-- **Detail**: three tabs. *Overview* has the status, HTTP status, timings and any error. *Request* has the document, variables and headers. *Response* has `data`, GraphQL errors and, for subscriptions, the received events.
+- **Timeline**: calls grouped under the screen visit that made them, newest visit first. Each group lists its calls oldest first as a waterfall on the visit's own time axis, so you can see request order, overlap and the slow one at a glance. Every row shows the operation type (`Q`, `M`, `S`), a status dot, the duration and the HTTP status. Search by operation or screen name, filter by type and by all/failed/pending, and clear everything with the trash button.
+- **Screens**: one row per screen with its number of visits, calls and failures, and its slowest call. Tap a screen to filter the timeline to it.
+- **Detail**: a summary with the status, the duration, the HTTP status and any transport error, plus the call's place on the timeline of its screen visit. Below it, *Request* has the endpoint, document, variables and headers, *Response* has `data` and GraphQL errors, and subscriptions get an *Events* tab with every received event.
 - **Export**: the detail page can copy the call as a `curl` command or as JSON. Both are built from the already-redacted data. The cURL command always uses `POST` and the `endpoint` you configured (a placeholder URL otherwise).
 
 ## Under any host
 
-The UI is self-contained. It works under an SDK `MaterialApp`, a `material_ui` app, a `CupertinoApp` or a bare `WidgetsApp`; whatever the host lacks (directionality, media query, overlay, Material localizations, theme) is supplied internally. The theme follows the host only for SDK Material hosts, otherwise a Material 3 theme is used, light or dark by platform brightness.
+The UI is self-contained and always uses its own graphite look, light or dark with the platform brightness, so a call reads the same in every app. It works under an SDK `MaterialApp`, a `material_ui` app, a `CupertinoApp` or a bare `WidgetsApp`; whatever else the host lacks (directionality, media query, overlay, Material localizations) is supplied internally.
 
 ## Cleaning up
 

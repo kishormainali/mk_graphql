@@ -7,6 +7,7 @@ import 'package:gql_link/gql_link.dart';
 
 import '../model/inspected_call.dart';
 import '../redaction/inspector_redaction.dart';
+import '../screen/screen_tracker.dart';
 import '../store/inspector_store.dart';
 
 /// A [Link] that records GraphQL traffic into an [InspectorStore].
@@ -40,7 +41,12 @@ class InspectorLink extends Link {
     required this.store,
     required this.isEnabled,
     this.redaction = const InspectorRedaction(),
+    this.currentScreen,
   });
+
+  /// Reports the screen showing right now; each call records it when it
+  /// starts. `null` leaves calls without a screen.
+  final InspectorScreenVisit? Function()? currentScreen;
 
   /// Where calls are recorded.
   final InspectorStore store;
@@ -185,6 +191,10 @@ class InspectorLink extends Link {
           const <String, String>{},
     );
     final startedAt = DateTime.now();
+    InspectorScreenVisit? screen;
+    try {
+      screen = currentScreen?.call();
+    } catch (_) {}
     return store.begin(
       (id) => InspectedCall(
         id: id,
@@ -194,6 +204,11 @@ class InspectorLink extends Link {
         variables: variables,
         requestHeaders: headers,
         startedAt: startedAt,
+        // Route names can carry ids or tokens (`/reset?token=...`).
+        screen: screen == null
+            ? null
+            : redaction.text(screen.name, maxLength: 200),
+        visitId: screen?.id,
       ),
     );
   }

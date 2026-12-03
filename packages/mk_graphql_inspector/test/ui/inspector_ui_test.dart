@@ -14,6 +14,9 @@ InspectedCall begin(
   InspectedStatus status = InspectedStatus.pending,
   Map<String, Object?> variables = const {},
   Map<String, String> headers = const {},
+  String? screen,
+  int? visitId,
+  DateTime? startedAt,
 }) => i.store.begin(
   (id) => InspectedCall(
     id: id,
@@ -22,8 +25,10 @@ InspectedCall begin(
     document: '${type.name} $name { field }',
     variables: variables,
     requestHeaders: headers,
-    startedAt: DateTime(2026, 1, 2, 3, 4, 5),
+    startedAt: startedAt ?? DateTime(2026, 1, 2, 3, 4, 5),
     status: status,
+    screen: screen,
+    visitId: visitId,
   ),
 );
 
@@ -51,6 +56,8 @@ class Harness {
 
 final overlayButton = find.byKey(const Key('inspector-overlay-button'));
 
+Finder filter(String label) => find.byKey(ValueKey('inspector-filter-$label'));
+
 Future<void> openList(WidgetTester t, Harness h) async {
   await t.pumpWidget(h.app(home: InspectorListPage(inspector: h.inspector)));
 }
@@ -73,7 +80,7 @@ void main() {
     testWidgets('badge shows call count and caps at 99+', (t) async {
       final h = Harness();
       await t.pumpWidget(h.app());
-      expect(find.text('0'), findsNothing);
+      expect(find.text('0'), findsOneWidget);
       begin(h.inspector, 'A');
       begin(h.inspector, 'B');
       await t.pump();
@@ -93,6 +100,23 @@ void main() {
       await t.pumpAndSettle();
       expect(find.byType(InspectorListPage), findsOneWidget);
       expect(find.text('Hello'), findsOneWidget);
+    });
+
+    testWidgets('hides while the inspector is open, returns after', (t) async {
+      final h = Harness();
+      begin(h.inspector, 'Hello');
+      await t.pumpWidget(h.app());
+      await t.tap(overlayButton);
+      await t.pumpAndSettle();
+      expect(overlayButton, findsNothing);
+      await t.tap(find.text('Hello'));
+      await t.pumpAndSettle();
+      expect(overlayButton, findsNothing);
+      h.navKey.currentState!
+        ..pop()
+        ..pop();
+      await t.pumpAndSettle();
+      expect(overlayButton, findsOneWidget);
     });
 
     testWidgets('tap without any navigator does nothing', (t) async {
@@ -211,29 +235,37 @@ void main() {
       begin(h.inspector, 'S1', type: OperationType.subscription);
       await openList(t, h);
 
-      await t.tap(find.widgetWithText(FilterChip, 'mutation'));
+      await t.tap(filter('mutation'));
       await t.pump();
       expect(find.text('Q1'), findsNothing);
       expect(find.text('M1'), findsOneWidget);
       expect(find.text('M2'), findsOneWidget);
 
-      await t.tap(find.widgetWithText(FilterChip, 'error'));
+      await t.tap(filter('failed'));
       await t.pump();
       expect(find.text('M1'), findsOneWidget);
       expect(find.text('M2'), findsOneWidget);
 
-      await t.tap(find.widgetWithText(FilterChip, 'mutation'));
-      await t.tap(find.widgetWithText(FilterChip, 'error'));
-      await t.tap(find.widgetWithText(FilterChip, 'pending'));
+      await t.tap(filter('mutation'));
+      await t.tap(filter('pending'));
       await t.pump();
       expect(find.text('S1'), findsOneWidget);
       expect(find.text('Q1'), findsNothing);
 
-      await t.tap(find.widgetWithText(FilterChip, 'pending'));
-      await t.tap(find.widgetWithText(FilterChip, 'ok'));
+      await t.tap(filter('all'));
       await t.pump();
       expect(find.text('Q1'), findsOneWidget);
-      expect(find.text('M1'), findsNothing);
+      expect(find.text('M1'), findsOneWidget);
+    });
+
+    testWidgets('filter toggles are as wide as their label', (t) async {
+      final h = Harness();
+      begin(h.inspector, 'A');
+      await openList(t, h);
+      final query = t.getRect(filter('query'));
+      final mutation = t.getRect(filter('mutation'));
+      expect(query.width, lessThan(400));
+      expect(query.top, mutation.top, reason: 'toggles share one row');
     });
 
     testWidgets('clear empties the store and shows the empty state', (t) async {
@@ -243,7 +275,7 @@ void main() {
       await t.tap(find.byTooltip('Clear'));
       await t.pump();
       expect(h.inspector.store.calls, isEmpty);
-      expect(find.text('No requests recorded'), findsOneWidget);
+      expect(find.text('No requests yet'), findsOneWidget);
     });
 
     testWidgets('flag off while open shows the disabled state', (t) async {
@@ -252,7 +284,7 @@ void main() {
       await openList(t, h);
       h.flag.value = false;
       await t.pump();
-      expect(find.text('Inspector is disabled'), findsOneWidget);
+      expect(find.text('Recording is off'), findsOneWidget);
       expect(find.text('A'), findsNothing);
       expect(t.takeException(), isNull);
     });
@@ -283,16 +315,16 @@ void main() {
       h.inspector.store.update(c);
       await openDetail(t, h, 'GetUser');
       expect(find.byType(InspectorDetailPage), findsOneWidget);
-      expect(find.text('Overview'), findsOneWidget);
-      expect(find.text('https://api.test/graphql'), findsOneWidget);
       expect(find.text('42 ms'), findsOneWidget);
-      expect(find.text('200'), findsOneWidget);
+      expect(find.text('OK'), findsOneWidget);
+      expect(find.textContaining('HTTP 200'), findsOneWidget);
 
-      await t.tap(find.text('Request'));
-      await t.pumpAndSettle();
+      // Request is the first tab.
+      expect(find.text('https://api.test/graphql'), findsOneWidget);
       expect(find.textContaining('query GetUser'), findsOneWidget);
       expect(find.textContaining('"id": 7'), findsOneWidget);
-      expect(find.textContaining('X-Test: yes'), findsOneWidget);
+      expect(find.text('X-Test'), findsOneWidget);
+      expect(find.text('yes'), findsOneWidget);
 
       await t.tap(find.text('Response'));
       await t.pumpAndSettle();
@@ -306,7 +338,7 @@ void main() {
         ..addEvent(c, InspectedEvent(at: DateTime(2026), data: {'n': 1}))
         ..addEvent(c, InspectedEvent(at: DateTime(2026), data: {'n': 2}));
       await openDetail(t, h, 'OnMsg');
-      await t.tap(find.text('Response'));
+      await t.tap(find.text('Events'));
       await t.pumpAndSettle();
       expect(find.text('Events (2)'), findsOneWidget);
       expect(find.textContaining('"n": 1'), findsOneWidget);
@@ -341,14 +373,16 @@ void main() {
       expect(find.text('Pending'), findsOneWidget);
     });
 
-    testWidgets('null fields show not available', (t) async {
+    testWidgets('empty fields say what is missing', (t) async {
       final h = Harness();
       begin(h.inspector, 'Bare');
       await openDetail(t, h, 'Bare');
-      expect(find.text('not available'), findsWidgets);
+      expect(find.text('No variables'), findsOneWidget);
+      expect(find.text('No headers'), findsOneWidget);
       await t.tap(find.text('Response'));
       await t.pumpAndSettle();
-      expect(find.text('not available'), findsOneWidget);
+      expect(find.text('Waiting for a response'), findsOneWidget);
+      expect(find.text('No errors'), findsOneWidget);
     });
 
     testWidgets('huge payload is truncated with a footer', (t) async {
@@ -361,9 +395,9 @@ void main() {
       await openDetail(t, h, 'Huge');
       await t.tap(find.text('Response'));
       await t.pumpAndSettle();
-      expect(find.textContaining('…(truncated,'), findsOneWidget);
+      expect(find.textContaining('more characters not shown'), findsOneWidget);
       expect(
-        find.textContaining('use Copy JSON for the full payload'),
+        find.textContaining('Copy JSON for the full payload'),
         findsOneWidget,
       );
     });
@@ -431,6 +465,131 @@ void main() {
     });
   });
 
+  group('screens', () {
+    InspectedCall at(
+      MkGraphQLInspector i,
+      String name,
+      String screen,
+      int visit,
+      int ms, {
+      InspectedStatus status = InspectedStatus.ok,
+    }) {
+      final c = begin(
+        i,
+        name,
+        status: status,
+        screen: screen,
+        visitId: visit,
+        startedAt: DateTime(2026, 1, 2, 3, 4, 5).add(Duration(seconds: visit)),
+      );
+      c.duration = Duration(milliseconds: ms);
+      i.store.update(c);
+      return c;
+    }
+
+    testWidgets('timeline groups calls under their screen visit', (t) async {
+      final h = Harness();
+      at(h.inspector, 'ListAnime', 'AnimeListRoute', 1, 120);
+      at(h.inspector, 'GetAnime', 'AnimeDetailsRoute', 2, 80);
+      at(
+        h.inspector,
+        'GetCharacters',
+        'AnimeDetailsRoute',
+        2,
+        200,
+        status: InspectedStatus.graphqlError,
+      );
+      await openList(t, h);
+      expect(find.text('AnimeListRoute'), findsOneWidget);
+      expect(find.text('AnimeDetailsRoute'), findsOneWidget);
+      expect(find.textContaining('2 calls'), findsOneWidget);
+      expect(find.textContaining('1 failed'), findsOneWidget);
+      // Newest visit first, its calls oldest first.
+      double y(String text) => t.getTopLeft(find.text(text)).dy;
+      expect(y('AnimeDetailsRoute') < y('AnimeListRoute'), isTrue);
+      expect(y('GetAnime') < y('GetCharacters'), isTrue);
+      expect(y('GetCharacters') < y('AnimeListRoute'), isTrue);
+    });
+
+    testWidgets('search also matches the screen name', (t) async {
+      final h = Harness();
+      at(h.inspector, 'ListAnime', 'AnimeListRoute', 1, 120);
+      at(h.inspector, 'GetAnime', 'AnimeDetailsRoute', 2, 80);
+      await openList(t, h);
+      await t.enterText(find.byKey(const Key('inspector-search')), 'details');
+      await t.pump();
+      expect(find.text('GetAnime'), findsOneWidget);
+      expect(find.text('ListAnime'), findsNothing);
+    });
+
+    testWidgets('screens tab sums up per screen and filters the timeline', (
+      t,
+    ) async {
+      final h = Harness();
+      at(h.inspector, 'GetAnime', 'AnimeDetailsRoute', 1, 80);
+      at(h.inspector, 'ListAnime', 'AnimeListRoute', 2, 120);
+      at(
+        h.inspector,
+        'GetAnime',
+        'AnimeDetailsRoute',
+        3,
+        340,
+        status: InspectedStatus.transportError,
+      );
+      await openList(t, h);
+      await t.tap(find.text('Screens'));
+      await t.pumpAndSettle();
+      final details = find.byKey(
+        const ValueKey('inspector-screen-AnimeDetailsRoute'),
+      );
+      expect(details, findsOneWidget);
+      expect(
+        find.descendant(of: details, matching: find.textContaining('2 visits')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: details, matching: find.textContaining('1 failed')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: details, matching: find.text('340 ms')),
+        findsOneWidget,
+      );
+
+      await t.tap(details);
+      await t.pumpAndSettle();
+      expect(find.text('ListAnime'), findsNothing);
+      // Both visits of the screen are listed, the newest first.
+      expect(find.textContaining('· 340 ms'), findsOneWidget);
+      expect(find.textContaining('· 80 ms'), findsOneWidget);
+      await t.tap(find.byTooltip('Show all screens'));
+      await t.pump();
+      expect(find.text('ListAnime'), findsOneWidget);
+    });
+
+    testWidgets('screens tab explains how to track screens', (t) async {
+      final h = Harness();
+      begin(h.inspector, 'Untracked');
+      await openList(t, h);
+      expect(find.text('Untracked'), findsOneWidget);
+      await t.tap(find.text('Screens'));
+      await t.pumpAndSettle();
+      expect(find.text('No screens tracked'), findsOneWidget);
+    });
+
+    testWidgets('detail shows the call on its visit timeline', (t) async {
+      final h = Harness();
+      at(h.inspector, 'GetAnime', 'AnimeDetailsRoute', 1, 80);
+      at(h.inspector, 'GetCharacters', 'AnimeDetailsRoute', 1, 200);
+      await openList(t, h);
+      await t.tap(find.text('GetCharacters'));
+      await t.pumpAndSettle();
+      expect(find.text('On AnimeDetailsRoute'), findsOneWidget);
+      expect(find.text('2 calls this visit'), findsOneWidget);
+      expect(find.text('200 ms'), findsWidgets);
+    });
+  });
+
   group('open()', () {
     Widget host(Harness h, {void Function(BuildContext)? onOpen}) =>
         MaterialApp(
@@ -470,6 +629,28 @@ void main() {
     });
   });
 
+  testWidgets('uses no icon font, so it renders in hosts without one', (
+    t,
+  ) async {
+    final h = Harness();
+    final c = begin(h.inspector, 'Iconless', screen: 'Home', visitId: 1);
+    await t.pumpWidget(h.app());
+    expect(find.byType(Icon), findsNothing);
+    await t.tap(overlayButton);
+    await t.pumpAndSettle();
+    expect(find.byType(Icon), findsNothing);
+    await t.tap(find.text('Screens'));
+    await t.pumpAndSettle();
+    expect(find.byType(Icon), findsNothing);
+    h.inspector.store.update(c);
+    await t.tap(find.text('Timeline'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Iconless'));
+    await t.pumpAndSettle();
+    expect(find.byType(Icon), findsNothing);
+    expect(find.byTooltip('Back'), findsOneWidget);
+  });
+
   testWidgets('layout at 320x568 has no overflow', (t) async {
     t.view.physicalSize = const Size(320, 568);
     t.view.devicePixelRatio = 1;
@@ -493,9 +674,11 @@ void main() {
     await t.pumpWidget(h.app());
     await t.tap(overlayButton);
     await t.pumpAndSettle();
-    await t.tap(find.byType(ListTile).first);
+    await t.tap(
+      find.text('AVeryLongOperationNameThatKeepsGoingAndGoingAndGoing'),
+    );
     await t.pumpAndSettle();
-    for (final tab in ['Request', 'Response', 'Overview']) {
+    for (final tab in ['Request', 'Response', 'Events']) {
       await t.tap(find.text(tab));
       await t.pumpAndSettle();
     }

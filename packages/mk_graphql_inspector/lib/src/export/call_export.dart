@@ -101,6 +101,7 @@ String toJson(InspectedCall call) => _encode({
   'responseData': call.responseData,
   'errors': call.errors,
   'transportError': call.transportError,
+  'screen': call.screen,
   'events': [
     for (final e in call.events)
       {

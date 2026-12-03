@@ -5,4 +5,5 @@
 - **Feature**: a capped, memory-only `InspectorStore` (`maxEntries`, default 500, oldest dropped first). Nothing is persisted.
 - **Feature**: capture-time redaction (`InspectorRedaction`) of sensitive headers, variables, response data, URLs and error text, before anything is stored.
 - **Feature**: copy a call as a cURL command or as JSON (`toCurl`, `toJson`).
-- **Feature**: `InspectorOverlay` (a floating button) plus list and detail pages with search and filters, and `inspector.open(context)` to open the UI yourself. The UI is self-contained: it works under an SDK `MaterialApp`, a `material_ui` app, a `CupertinoApp` or a bare `WidgetsApp`.
+- **Feature**: screen tracking. Add `inspector.navigatorObserver()` to a navigator (or call `inspector.setScreen`) and every call records the screen visit that made it.
+- **Feature**: `InspectorOverlay` (a draggable handle with a status dot and the call count) and `inspector.open(context)`. The list page has a *Timeline* of calls grouped per screen visit, drawn as a waterfall, and a *Screens* summary; the detail page shows the call's duration, status and place on its visit's timeline, then its request, response and events. The UI has its own graphite look and works under an SDK `MaterialApp`, a `material_ui` app, a `CupertinoApp` or a bare `WidgetsApp`.

@@ -8,6 +8,7 @@ import 'package:gql_link/gql_link.dart';
 
 import 'link/inspector_link.dart';
 import 'redaction/inspector_redaction.dart';
+import 'screen/screen_tracker.dart';
 import 'store/inspector_store.dart';
 import 'ui/inspector_list_page.dart';
 
@@ -54,6 +55,7 @@ class MkGraphQLInspector {
       store: store,
       isEnabled: () => isEnabled,
       redaction: this.redaction,
+      currentScreen: () => screens.current,
     );
     _wasEnabled = isEnabled;
     _flag?.addListener(_onFlagChanged);
@@ -73,6 +75,31 @@ class MkGraphQLInspector {
 
   /// Where captured calls are kept.
   final InspectorStore store;
+
+  /// How many inspector pages are on screen; the overlay hides its handle
+  /// while one is open, so it never covers the inspector itself.
+  @internal
+  final ValueNotifier<int> pagesOpen = ValueNotifier<int>(0);
+
+  /// Tracks which screen is showing, so calls are grouped by the screen
+  /// that made them.
+  final InspectorScreenTracker screens = InspectorScreenTracker();
+
+  /// A new observer that reports the top page route of a navigator, so the
+  /// inspector can group calls by screen. Add one to every navigator whose
+  /// screens you want tracked, for example
+  /// `MaterialApp(navigatorObservers: [inspector.navigatorObserver()])` or,
+  /// with auto_route,
+  /// `router.config(navigatorObservers: () => [inspector.navigatorObserver()])`.
+  ///
+  /// Screens are named after `RouteSettings.name`, falling back to the
+  /// route's type. Dialogs and other non-page routes keep the screen below
+  /// them, and the inspector's own pages are ignored.
+  NavigatorObserver navigatorObserver() => screens.createObserver();
+
+  /// Sets the current screen by hand, for navigation that does not go
+  /// through a [Navigator] (tabs, page views, custom routers).
+  void setScreen(String name) => screens.setScreen(name);
 
   /// The link to add to `GraphQLClient.interceptors`.
   late final Link link;
@@ -112,6 +139,7 @@ class MkGraphQLInspector {
     if (!isEnabled) return;
     Navigator.of(context, rootNavigator: rootNavigator).push<void>(
       MaterialPageRoute<void>(
+        settings: const RouteSettings(name: '${kInspectorRoutePrefix}list'),
         builder: (_) => InspectorListPage(inspector: this),
       ),
     );
@@ -126,6 +154,7 @@ class MkGraphQLInspector {
       _flag?.removeListener(_onFlagChanged);
     } catch (_) {}
     store.dispose();
+    pagesOpen.dispose();
   }
 }
 

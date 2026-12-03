@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mk_graphql_inspector/mk_graphql_inspector.dart';
+import 'package:mk_graphql_inspector/src/ui/inspector_theme.dart';
 
 import 'inspector_ui_test.dart' show Harness, begin, overlayButton;
 
@@ -96,7 +97,7 @@ void main() {
     await t.pumpWidget(InspectorListPage(inspector: h.inspector));
     expect(find.text('Solo'), findsOneWidget);
     await t.pumpWidget(InspectorDetailPage(inspector: h.inspector, call: c));
-    expect(find.text('Overview'), findsOneWidget);
+    expect(find.text('Request'), findsOneWidget);
     expect(t.takeException(), isNull);
   });
 
@@ -109,7 +110,9 @@ void main() {
     expect(Theme.of(ctx).brightness, Brightness.dark);
   });
 
-  testWidgets('SDK MaterialApp theme is used, not overridden', (t) async {
+  testWidgets('inspector keeps its own look under a themed MaterialApp', (
+    t,
+  ) async {
     final h = Harness();
     begin(h.inspector, 'Themed');
     final scheme = ColorScheme.fromSeed(seedColor: Colors.red);
@@ -126,17 +129,12 @@ void main() {
       ),
     );
     final button = t.widget<Material>(overlayButton);
-    expect(button.color, scheme.primaryContainer);
+    expect(button.color, InspectorPalette.light.raised);
     await t.tap(overlayButton);
     await t.pumpAndSettle();
     final ctx = t.element(find.byType(Scaffold));
-    expect(Theme.of(ctx).colorScheme.primary, scheme.primary);
-    final barMaterial = t.widget<Material>(
-      find
-          .descendant(of: find.byType(AppBar), matching: find.byType(Material))
-          .first,
-    );
-    expect(barMaterial.color, scheme.surface);
+    expect(Theme.of(ctx).colorScheme.primary, isNot(scheme.primary));
+    expect(Theme.of(ctx).colorScheme.primary, InspectorPalette.light.accent);
   });
 
   testWidgets('overlay button exposes a semantics label', (t) async {

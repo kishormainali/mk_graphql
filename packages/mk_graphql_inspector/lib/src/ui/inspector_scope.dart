@@ -3,13 +3,15 @@
 // ignore_for_file: deprecated_member_use
 import 'package:flutter/material.dart';
 
+import 'inspector_theme.dart';
+
 /// Makes the inspector UI self-contained under any host.
 ///
-/// Adds only what the host does not already provide: [Directionality],
-/// [MediaQuery], an [Overlay] (for tooltips), SDK `MaterialLocalizations` and an SDK [Theme]. Under an SDK
-/// `MaterialApp` nothing is overridden, so the host theme is followed. Under
-/// any other host (`material_ui`, Cupertino, a bare `WidgetsApp`) a Material 3
-/// theme seeded with indigo is used, light or dark by platform brightness.
+/// Always applies the inspector's own graphite theme, light or dark by
+/// platform brightness. Adds only the rest that the host does not already
+/// provide: [Directionality], [MediaQuery], an [Overlay] (for tooltips) and
+/// SDK `MaterialLocalizations`, so the UI works under SDK Material,
+/// `material_ui`, Cupertino or a bare `WidgetsApp`.
 class InspectorScope extends StatelessWidget {
   /// Creates the scope around [child].
   const InspectorScope({super.key, required this.child});
@@ -21,20 +23,11 @@ class InspectorScope extends StatelessWidget {
   Widget build(BuildContext context) {
     var result = child;
     if (Overlay.maybeOf(context) == null) result = _OwnOverlay(child: result);
-    if (context.findAncestorWidgetOfExactType<Theme>() == null) {
-      final brightness =
-          MediaQuery.maybeOf(context)?.platformBrightness ?? Brightness.light;
-      result = Theme(
-        data: ThemeData(
-          colorScheme: ColorScheme.fromSeed(
-            seedColor: Colors.indigo,
-            brightness: brightness,
-          ),
-          useMaterial3: true,
-        ),
-        child: result,
-      );
-    }
+    // The inspector always uses its own graphite look, light or dark with
+    // the platform, so a call reads the same in every host app.
+    final brightness =
+        MediaQuery.maybeOf(context)?.platformBrightness ?? Brightness.light;
+    result = Theme(data: inspectorTheme(brightness), child: result);
     if (Localizations.of<MaterialLocalizations>(
           context,
           MaterialLocalizations,

@@ -64,6 +64,8 @@ class InspectedCall {
     List<Map<String, dynamic>>? errors,
     this.transportError,
     List<InspectedEvent>? events,
+    this.screen,
+    this.visitId,
   }) : errors = errors ?? <Map<String, dynamic>>[],
        events = events ?? <InspectedEvent>[];
 
@@ -108,4 +110,15 @@ class InspectedCall {
 
   /// Subscription events, capped by the store's `maxEventsPerCall`.
   final List<InspectedEvent> events;
+
+  /// Name of the screen (usually the route name) that was showing when the
+  /// call started, or `null` when no screen was tracked.
+  ///
+  /// Set from [MkGraphQLInspector.navigatorObserver] or
+  /// [MkGraphQLInspector.setScreen].
+  final String? screen;
+
+  /// Identifies the visit of [screen] the call belongs to: opening the same
+  /// screen twice gives two visits. `null` when no screen was tracked.
+  final int? visitId;
 }

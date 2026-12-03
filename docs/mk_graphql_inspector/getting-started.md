@@ -2,8 +2,6 @@
 
 `mk_graphql_inspector` is an in-app traffic inspector for [`mk_graphql`](../mk_graphql/getting-started.md), in the spirit of Alice and Chucker. A `Link` records every GraphQL operation into a bounded in-memory store, and a small floating button opens a list and detail UI. Recording follows a runtime flag, so it can be enabled per user (see [Feature Flags](feature-flags.md)).
 
-> Status: version 0.1.0, not published yet. In this repository it is a workspace package.
-
 ## Install
 
 ```yaml

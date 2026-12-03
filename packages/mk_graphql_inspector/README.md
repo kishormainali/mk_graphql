@@ -1,10 +1,9 @@
 # mk_graphql_inspector
 
+[![pub package](https://img.shields.io/pub/v/mk_graphql_inspector.svg)](https://pub.dev/packages/mk_graphql_inspector)
 [![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 An in-app GraphQL traffic inspector for [`mk_graphql`](https://github.com/kishormainali/mk_graphql/tree/main/packages/mk_graphql), in the spirit of Alice and Chucker. A `Link` records every operation into a bounded in-memory store, grouped by the screen that made it, and a floating handle opens a timeline of each screen visit, a per-screen summary and a detail view with cURL/JSON export. Recording is driven by a runtime feature flag, so it can be on for internal users and off for everyone else.
-
-**Status: 0.1.0, not published yet.** Use it from this repository's workspace.
 
 ## Install
 

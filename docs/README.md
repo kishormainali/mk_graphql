@@ -6,7 +6,7 @@ This repository is a monorepo with three packages:
 |---|---|---|
 | [`mk_graphql`](../packages/mk_graphql) | The runtime GraphQL client: link pipeline, normalized cache, fetch policies, pagination, error mapping. | [docs/mk_graphql](mk_graphql/getting-started.md) |
 | [`mk_graphql_generator`](../packages/mk_graphql_generator) | The `build_runner` code generator that turns `.graphql`/`.gql` files into typed Freezed requests, variables, and response models for `mk_graphql`. | [docs/mk_graphql_generator](mk_graphql_generator/getting-started.md) |
-| [`mk_graphql_inspector`](../packages/mk_graphql_inspector) | An in-app traffic inspector for `mk_graphql`: records GraphQL calls behind a runtime feature flag and shows them in a list/detail UI. Not published yet. | [docs/mk_graphql_inspector](mk_graphql_inspector/getting-started.md) |
+| [`mk_graphql_inspector`](../packages/mk_graphql_inspector) | An in-app traffic inspector for `mk_graphql`: records GraphQL calls behind a runtime feature flag and shows them in a list/detail UI. | [docs/mk_graphql_inspector](mk_graphql_inspector/getting-started.md) |
 
 ## Where to start
 

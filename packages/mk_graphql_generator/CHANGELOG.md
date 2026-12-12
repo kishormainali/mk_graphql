@@ -1,3 +1,7 @@
+## 2.1.1
+
+- **Dependencies**: raised the minimum `code_builder` to 4.13.0 and `dart_style` to 3.1.14; generated output is unchanged.
+
 ## 2.1.0
 
 - New `build.yaml` option `max_selection_depth` (default 6): how many object levels deep a selection generated from the schema goes — schema requests, and operation fields written without a selection. Deeper fields used to be left out with no way to get them. Hand-written selections are unaffected.

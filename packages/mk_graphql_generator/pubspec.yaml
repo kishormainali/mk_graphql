@@ -1,6 +1,6 @@
 name: mk_graphql_generator
 description: Fast build_runner generator for mk_graphql. Generates Freezed data models, operations, variables, fragments, and combiner queries into .gql.dart files.
-version: 2.1.0
+version: 2.1.1
 
 homepage: https://github.com/kishormainali/mk_graphql
 repository: https://github.com/kishormainali/mk_graphql/tree/main/packages/mk_graphql_generator
@@ -20,11 +20,11 @@ environment:
 
 dependencies:
   build: ^4.0.11
-  code_builder: ^4.12.0
+  code_builder: ^4.13.0
   gql: ^1.0.1
   path: ^1.9.0
   recase: ^4.1.0
-  dart_style: ^3.1.13
+  dart_style: ^3.1.14
   yaml: ^3.1.4
   crypto: ^3.0.3
   args: ^2.6.0

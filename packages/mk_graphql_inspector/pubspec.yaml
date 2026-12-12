@@ -1,6 +1,6 @@
 name: mk_graphql_inspector
 description: In-app GraphQL traffic inspector for mk_graphql (Alice/Chucker-style), switchable at runtime by feature flags.
-version: 0.1.0
+version: 0.1.1
 
 homepage: https://github.com/kishormainali/mk_graphql
 repository: https://github.com/kishormainali/mk_graphql/tree/main/packages/mk_graphql_inspector
@@ -25,7 +25,7 @@ dependencies:
   # 1.7.0 is the first release with GraphQLClient(interceptors:), which
   # InspectorLink relies on.
   mk_graphql: ^1.7.0
-  material_ui: ^1.12.0
+  material_ui: ^1.13.0
   gql: ^1.0.1
   gql_exec: ^1.0.0+1
   gql_link: ^1.1.0

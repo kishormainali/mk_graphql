@@ -1,3 +1,7 @@
+## 0.1.1
+
+- **Dependencies**: raised the minimum `material_ui` to 1.13.0; no API changes.
+
 ## 0.1.0
 
 - **Requirement**: Flutter 3.50 or later (Dart 3.14). The UI is built on `material_ui`.

@@ -1,3 +1,7 @@
+## 1.7.1
+
+- **Dependencies**: raised the minimum `hive_ce` to 2.25.0 and `token_storage` to 1.2.2; no API changes.
+
 ## 1.7.0
 
 - **Feature**: `GraphQLClient(interceptors: [...])` inserts your own links after `TypenameLink` and before `LoggerLink`, in list order. They see the final document and headers, including auth-refresh retries. `GraphQLClient.create` takes the same parameter.

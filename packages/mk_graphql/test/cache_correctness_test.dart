@@ -318,5 +318,28 @@ void main() {
         expect(cache.readFragment(id: 'User:1', fragmentName: 'F'), isNull);
       },
     );
+
+    test('an eviction during a save still reaches the disk', () async {
+      final cache = await HiveCache.open(boxName: 'box');
+      cache.writeQuery(const _Req('Q'), {'user': _user('1', {})});
+      // Let that save start, but not finish.
+      await Future<void>.microtask(() {});
+      cache.evictQuery(const _Req('Q'));
+      // Real time for both to finish, so close() has nothing to cut short.
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await cache.close();
+
+      final box = await Hive.openBox<Map>('box');
+      expect(box.keys.where((k) => !'$k'.startsWith('__')), isEmpty);
+    });
+
+    test('close() finishes a save that has not run yet', () async {
+      final cache = await HiveCache.open(boxName: 'box');
+      cache.writeQuery(const _Req('Q'), {'user': _user('1', {})});
+      await cache.close();
+
+      final box = await Hive.openBox<Map>('box');
+      expect(box.keys, contains('User:1'));
+    });
   });
 }

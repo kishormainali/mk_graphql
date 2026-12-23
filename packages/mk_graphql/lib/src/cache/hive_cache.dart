@@ -46,6 +46,10 @@ class HiveCache implements Cache, ResultWritingCache {
 
   bool _persistScheduled = false;
 
+  /// The latest save. Saves run one at a time: each one diffs against what
+  /// the previous one finished writing.
+  Future<void> _persisting = Future.value();
+
   /// The record instance persisted under each key as of the last successful
   /// persist. [RecordSource.set] always installs a brand-new [Map] instance
   /// whenever a key is touched (see its source), so a key whose record is
@@ -98,47 +102,49 @@ class HiveCache implements Cache, ResultWritingCache {
   void _schedulePersist() {
     if (_persistScheduled) return;
     _persistScheduled = true;
-    Future.microtask(() async {
-      _persistScheduled = false;
-      try {
-        final snapshot = _delegate.exportAll();
+    _persisting = _persisting.then(
+      (_) => _persist(),
+      onError: (_) => _persist(),
+    );
+  }
 
-        final toPut = <String, Map<String, dynamic>>{};
-        for (final entry in snapshot.entries) {
-          if (!identical(_lastPersisted[entry.key], entry.value)) {
-            toPut[entry.key] = entry.value;
-          }
+  Future<void> _persist() async {
+    _persistScheduled = false;
+    try {
+      final snapshot = _delegate.exportAll();
+
+      final toPut = <String, Map<String, dynamic>>{};
+      for (final entry in snapshot.entries) {
+        if (!identical(_lastPersisted[entry.key], entry.value)) {
+          toPut[entry.key] = entry.value;
         }
-        final toDelete = _lastPersisted.keys
-            .where((key) => !snapshot.containsKey(key))
-            .toList();
-
-        // Before the records, so an interrupted persist can't leave a
-        // fragment that looks like garbage on the next start.
-        final retained = _delegate.exportRetained();
-        if (!const SetEquality<String>().equals(retained, _lastRetained)) {
-          await _box.put(_retainedKey, {for (final id in retained) id: true});
-          _lastRetained = retained;
-        }
-        if (toPut.isNotEmpty) await _box.putAll(toPut);
-        if (toDelete.isNotEmpty) await _box.deleteAll(toDelete);
-
-        if (_persistTimestamps) {
-          final writtenAt = _delegate.exportWrittenAt();
-          if (!const DeepCollectionEquality().equals(
-            writtenAt,
-            _lastWrittenAt,
-          )) {
-            await _box.put(_writtenAtKey, writtenAt);
-            _lastWrittenAt = writtenAt;
-          }
-        }
-
-        _lastPersisted = Map.of(snapshot);
-      } catch (e, st) {
-        _onPersistError?.call(e, st);
       }
-    });
+      final toDelete = _lastPersisted.keys
+          .where((key) => !snapshot.containsKey(key))
+          .toList();
+
+      // Before the records, so an interrupted persist can't leave a
+      // fragment that looks like garbage on the next start.
+      final retained = _delegate.exportRetained();
+      if (!const SetEquality<String>().equals(retained, _lastRetained)) {
+        await _box.put(_retainedKey, {for (final id in retained) id: true});
+        _lastRetained = retained;
+      }
+      if (toPut.isNotEmpty) await _box.putAll(toPut);
+      if (toDelete.isNotEmpty) await _box.deleteAll(toDelete);
+
+      if (_persistTimestamps) {
+        final writtenAt = _delegate.exportWrittenAt();
+        if (!const DeepCollectionEquality().equals(writtenAt, _lastWrittenAt)) {
+          await _box.put(_writtenAtKey, writtenAt);
+          _lastWrittenAt = writtenAt;
+        }
+      }
+
+      _lastPersisted = Map.of(snapshot);
+    } catch (e, st) {
+      _onPersistError?.call(e, st);
+    }
   }
 
   @override
@@ -219,7 +225,15 @@ class HiveCache implements Cache, ResultWritingCache {
   }) =>
       _delegate.matchingQueryKeys(operationNames: operationNames, types: types);
 
-  /// Closes the underlying Hive box. Call when the [GraphQLClient] that
-  /// owns this cache is disposed.
-  Future<void> close() => _box.close();
+  /// Finishes pending saves, then closes the underlying Hive box. Call when
+  /// the [GraphQLClient] that owns this cache is disposed.
+  Future<void> close() async {
+    try {
+      do {
+        await _persisting;
+      } while (_persistScheduled);
+    } finally {
+      await _box.close();
+    }
+  }
 }

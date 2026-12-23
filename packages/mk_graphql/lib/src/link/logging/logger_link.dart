@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:gql_exec/gql_exec.dart';
 import 'package:gql_link/gql_link.dart';
 
@@ -51,6 +52,8 @@ class LoggerLink extends Link {
   }
 
   void _logRequest(Request request, String operationName, DateTime start) {
+    // Logger.boxed prints nothing in release; don't build the message either.
+    if (kReleaseMode) return;
     try {
       final messages = <String>[
         'GraphQL Request $operationName started at ${start.toIso8601String()}',
@@ -116,6 +119,8 @@ class LoggerLink extends Link {
     String operationName,
     Duration duration,
   ) {
+    // Logger.boxed prints nothing in release; don't build the message either.
+    if (kReleaseMode) return;
     try {
       final messages = <String>[
         'GraphQL Request $operationName succeeded in ${duration.inMilliseconds}ms',
@@ -165,6 +170,8 @@ class LoggerLink extends Link {
     String operationName,
     Duration duration,
   ) {
+    // Logger.boxed prints nothing in release; don't build the message either.
+    if (kReleaseMode) return;
     try {
       final errors = response.errors!;
       final errorMessages = errors.map((e) => e.message).join('; ');

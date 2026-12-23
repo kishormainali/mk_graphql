@@ -1,3 +1,10 @@
+## Unreleased
+
+- **Fix**: an optimistic response's nested entities were written to the real cache and stayed there after the request failed or finished. They now live only in the optimistic layer. `watchQuery` streams showing one of those entities emit when the layer is added and again when it is removed.
+- **Fix**: `HiveCache.open` threw `StackOverflowError` when persisted entities referred back to each other. Such queries read as a cache miss.
+- **Fix**: after reopening a `HiveCache`, entities nested in a plain object (e.g. `users { nodes { ... } }`) came back as unresolved references.
+- **Perf**: release builds no longer format request and response logs that are never printed.
+
 ## 1.7.1
 
 - **Dependencies**: raised the minimum `hive_ce` to 2.25.0 and `token_storage` to 1.2.2; no API changes.

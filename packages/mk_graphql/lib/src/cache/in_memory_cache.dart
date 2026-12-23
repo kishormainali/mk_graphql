@@ -138,7 +138,11 @@ class InMemoryCache implements Cache, ResultWritingCache {
   }) {
     final record = _getRecord(id);
     if (record == null) return null;
-    return _denormalize(record);
+    try {
+      return _denormalize(record);
+    } on _CircularDataException {
+      return null;
+    }
   }
 
   @override
@@ -184,7 +188,15 @@ class InMemoryCache implements Cache, ResultWritingCache {
 
       final previous = _readCache[key]?.json;
       final next = _readEntry(request);
-      if (next == null) continue;
+      if (next == null) {
+        // Rolled back to nothing: only the optimistic layer held this query.
+        if (_getRecord('ROOT_QUERY:$key') == null) {
+          for (final controller in entry.value.toList()) {
+            controller.add(null);
+          }
+        }
+        continue;
+      }
       if (previous != null && _deepEquals.equals(previous, next.json)) continue;
       for (final controller in entry.value.toList()) {
         controller.add(next.data);
@@ -269,20 +281,19 @@ class InMemoryCache implements Cache, ResultWritingCache {
     final json = _dataToJson(data);
 
     if (json is Map<String, dynamic>) {
-      final normalized = _normalize(json);
+      final normalized = _normalize(json, null, null, layer);
       layer.set(queryKey, normalized);
       _optimisticLayers[request.requestId] = layer;
       _version++;
       _notifyWatchers(request);
+      _notifyDependents(layer.toMap().keys.toSet());
     }
   }
 
   @override
   void removeOptimistic(String requestId) {
-    if (_optimisticLayers.containsKey(requestId)) {
-      _optimisticLayers.remove(requestId);
-      _version++;
-    }
+    final layer = _optimisticLayers.remove(requestId);
+    if (layer != null) _notifyDependents(layer.toMap().keys.toSet());
   }
 
   @override
@@ -347,19 +358,22 @@ class InMemoryCache implements Cache, ResultWritingCache {
 
   Map<String, dynamic>? _getRecord(String key) {
     // The overwhelmingly common case — no optimistic response in flight —
-    // skips the allocation of a reversed layer list entirely; this runs
-    // once per ref per record on every denormalizing read.
-    if (_optimisticLayers.isNotEmpty) {
-      // Check optimistic layers first (most recent to oldest).
-      for (final layer in _optimisticLayers.values.toList().reversed) {
-        final opt = layer.get(key);
-        if (opt != null) return opt;
-      }
+    // skips the merge entirely; this runs once per ref per record on every
+    // denormalizing read.
+    var record = _store.get(key);
+    if (_optimisticLayers.isEmpty) return record;
+    // Oldest to newest, so the latest optimistic value of a field wins and
+    // fields a layer doesn't mention still come from the record beneath it.
+    for (final layer in _optimisticLayers.values) {
+      final overlay = layer.get(key);
+      if (overlay != null) record = {...?record, ...overlay};
     }
-    return _store.get(key);
+    return record;
   }
 
-  /// Normalizes [json], writing every nested entity it finds into [_store].
+  /// Normalizes [json], writing every nested entity it finds into [target]
+  /// ([_store] unless given — an optimistic write passes its own layer, so
+  /// removing the layer undoes all of it).
   ///
   /// When [typenames] is supplied, every `__typename` this walk encounters
   /// — at this map and every map nested under it, whether or not that
@@ -374,11 +388,13 @@ class InMemoryCache implements Cache, ResultWritingCache {
     Map<String, dynamic> json, [
     Set<String>? typenames,
     Set<String>? changed,
+    RecordSource? target,
   ]) {
+    final store = target ?? _store;
     final result = <String, dynamic>{};
 
     json.forEach((key, value) {
-      result[key] = _normalizeValue(value, typenames, changed);
+      result[key] = _normalizeValue(value, typenames, changed, target);
     });
 
     final t = result['__typename'];
@@ -386,10 +402,10 @@ class InMemoryCache implements Cache, ResultWritingCache {
 
     final entityKey = _keyGetter(json);
     if (entityKey != null) {
-      final before = _store.get(entityKey);
-      _store.set(entityKey, result);
+      final before = store.get(entityKey);
+      store.set(entityKey, result);
       if (changed != null &&
-          !_deepEquals.equals(before, _store.get(entityKey))) {
+          !_deepEquals.equals(before, store.get(entityKey))) {
         changed.add(entityKey);
       }
       return RecordSource.makeRef(entityKey);
@@ -402,16 +418,19 @@ class InMemoryCache implements Cache, ResultWritingCache {
     dynamic value, [
     Set<String>? typenames,
     Set<String>? changed,
+    RecordSource? target,
   ]) {
     if (value is Map<String, dynamic>) {
       final entityKey = _keyGetter(value);
-      final normalizedMap = _normalize(value, typenames, changed);
+      final normalizedMap = _normalize(value, typenames, changed, target);
       if (entityKey != null) {
         return RecordSource.makeRef(entityKey);
       }
       return normalizedMap;
     } else if (value is List) {
-      return value.map((v) => _normalizeValue(v, typenames, changed)).toList();
+      return value
+          .map((v) => _normalizeValue(v, typenames, changed, target))
+          .toList();
     } else if (value != null &&
         value is! String &&
         value is! num &&
@@ -426,7 +445,7 @@ class InMemoryCache implements Cache, ResultWritingCache {
       // the field's own toJson() behavior is.
       final asJson = _dataToJson(value);
       if (asJson is Map<String, dynamic>) {
-        return _normalizeValue(asJson, typenames, changed);
+        return _normalizeValue(asJson, typenames, changed, target);
       }
     }
     return value;
@@ -434,21 +453,36 @@ class InMemoryCache implements Cache, ResultWritingCache {
 
   /// Resolves refs in [value] into plain JSON. When [deps] is supplied, the
   /// id of every ref followed is added to it (see [_queryDeps]).
-  dynamic _denormalize(dynamic value, [Set<String>? deps]) {
+  ///
+  /// Records don't remember which fields a query selected, so entities that
+  /// refer back to each other would expand forever. [path] holds the refs
+  /// being expanded; meeting one again throws [_CircularDataException], which
+  /// callers treat as a miss.
+  // ponytail: circular data is never served from cache; storing fields per
+  // selection would fix that, but changes the storage format.
+  dynamic _denormalize(dynamic value, [Set<String>? deps, Set<String>? path]) {
     if (RecordSource.isRef(value)) {
       final id = RecordSource.getRefId(value);
       deps?.add(id);
       final refRecord = _getRecord(id);
       if (refRecord == null) return null;
-      return _denormalize(refRecord, deps);
-    } else if (value is Map<String, dynamic>) {
+      final expanding = path ?? <String>{};
+      if (!expanding.add(id)) throw const _CircularDataException();
+      final resolved = _denormalize(refRecord, deps, expanding);
+      expanding.remove(id);
+      return resolved;
+    } else if (value is Map) {
+      // Any [Map], not just Map<String, dynamic>: Hive returns nested maps
+      // as Map<dynamic, dynamic>.
+      final expanding = path ?? <String>{};
       final map = <String, dynamic>{};
       value.forEach((k, v) {
-        map[k] = _denormalize(v, deps);
+        map[k as String] = _denormalize(v, deps, expanding);
       });
       return map;
     } else if (value is List) {
-      return value.map((v) => _denormalize(v, deps)).toList();
+      final expanding = path ?? <String>{};
+      return value.map((v) => _denormalize(v, deps, expanding)).toList();
     }
     return value;
   }
@@ -462,10 +496,16 @@ class InMemoryCache implements Cache, ResultWritingCache {
     }
   }
 
-  Set<String> _collectTypenames(dynamic json) {
+  /// Every `__typename` reachable from the normalized [record], visiting each
+  /// referenced entity once.
+  Set<String> _collectTypenames(dynamic record) {
     final result = <String>{};
+    final visited = <String>{};
     void walk(dynamic value) {
-      if (value is Map) {
+      if (RecordSource.isRef(value)) {
+        final id = RecordSource.getRefId(value);
+        if (visited.add(id)) walk(_store.get(id));
+      } else if (value is Map) {
         final t = value['__typename'];
         if (t is String) result.add(t);
         value.values.forEach(walk);
@@ -474,7 +514,7 @@ class InMemoryCache implements Cache, ResultWritingCache {
       }
     }
 
-    walk(json);
+    walk(record);
     return result;
   }
 
@@ -529,7 +569,7 @@ class InMemoryCache implements Cache, ResultWritingCache {
         persisted == null
             ? arbitrarilyOld
             : DateTime.fromMillisecondsSinceEpoch(persisted),
-        _collectTypenames(_denormalize(entry.value)),
+        _collectTypenames(entry.value),
       );
     }
     _version++;
@@ -540,6 +580,11 @@ class InMemoryCache implements Cache, ResultWritingCache {
   Map<String, int> exportWrittenAt() => {
     for (final e in _writtenAt.entries) e.key: e.value.millisecondsSinceEpoch,
   };
+}
+
+/// Thrown by [InMemoryCache._denormalize] for entities that contain themselves.
+class _CircularDataException implements Exception {
+  const _CircularDataException();
 }
 
 /// A [InMemoryCache._readCache] entry: [data] as of [version] — see that

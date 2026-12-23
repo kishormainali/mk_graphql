@@ -65,7 +65,7 @@ Sequence:
 
 1. `cache.recordOptimistic(req, req.optimisticResponse)` runs immediately, and a `GraphQLResponse` with `source: ResponseSource.optimistic, loading: true` is emitted synchronously — any `watchQuery` observers see it right away.
 2. The real network request proceeds per the request's `FetchPolicy`.
-3. Once the network call settles (success *or* failure), `cache.removeOptimistic(req.requestId)` runs, clearing the temporary entry.
+3. Once the network call settles (success *or* failure), `cache.removeOptimistic(req.requestId)` runs, clearing everything the optimistic response wrote, including nested entities, and watchers that showed it are notified.
 
 `requestId` defaults to the request instance's identity hash, so distinct request *instances* get distinct optimistic slots even for the same operation+variables — pass an explicit `requestId` to `GraphQLRequest` if you need cross-instance coalescing.
 
@@ -80,6 +80,8 @@ Sequence:
 - Provide a custom `keyGetter` to `InMemoryCache(keyGetter: ...)` if your schema's identity field isn't `id`/`_id`, or if you need composite keys.
 
 What it does *not* do: merge partial selections of the same entity into a superset (a record write replaces/merges shallowly at the top level via `RecordSource.set`, not a deep field-by-field reconciliation across differently-shaped selections), and it does not garbage-collect orphaned entity records — `evict(key)`/`clear()` are manual.
+
+**Circular data is not served from cache.** If cached entities refer back to each other (`User:1` → `User:2` → `User:1`), a query that reaches them reads as a cache miss.
 
 ## Stale-while-revalidate
 

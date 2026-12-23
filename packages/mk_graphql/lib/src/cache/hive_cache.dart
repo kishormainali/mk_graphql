@@ -27,6 +27,10 @@ class HiveCache implements Cache, ResultWritingCache {
   /// Reserved: never treated as a record on hydration.
   static const _writtenAtKey = '__mk_graphql_written_at__';
 
+  /// Box key holding the ids stored with [writeFragment]. Reserved, and
+  /// absent from boxes written by versions that never freed records.
+  static const _retainedKey = '__mk_graphql_retained__';
+
   final InMemoryCache _delegate;
   final Box<Map> _box;
   final void Function(Object error, StackTrace stackTrace)? _onPersistError;
@@ -35,6 +39,10 @@ class HiveCache implements Cache, ResultWritingCache {
   /// The write times as of the last successful persist (see
   /// [_persistTimestamps]).
   Map<String, int> _lastWrittenAt = {};
+
+  /// The [_retainedKey] ids as of the last successful persist; null when the
+  /// box has none yet.
+  Set<String>? _lastRetained;
 
   bool _persistScheduled = false;
 
@@ -65,15 +73,22 @@ class HiveCache implements Cache, ResultWritingCache {
     final delegate = InMemoryCache(keyGetter: keyGetter);
     final seedData = <String, Map<String, dynamic>>{
       for (final key in box.keys)
-        if (key != _writtenAtKey)
+        if (key != _writtenAtKey && key != _retainedKey)
           key as String: Map<String, dynamic>.from(box.get(key)!),
     };
     final storedWrittenAt = persistTimestamps
         ? box.get(_writtenAtKey)?.cast<String, int>()
         : null;
-    delegate.seed(seedData, writtenAt: storedWrittenAt);
+    final storedRetained = box.get(_retainedKey)?.keys.cast<String>().toSet();
+    delegate.seed(
+      seedData,
+      writtenAt: storedWrittenAt,
+      retained: storedRetained,
+    );
     final cache = HiveCache._(delegate, box, onPersistError, persistTimestamps);
     cache._lastPersisted = Map.of(delegate.exportAll());
+    cache._lastRetained = storedRetained;
+    delegate.onGarbageCollected = cache._schedulePersist;
     if (persistTimestamps) {
       cache._lastWrittenAt = Map.of(storedWrittenAt ?? const {});
     }
@@ -98,6 +113,13 @@ class HiveCache implements Cache, ResultWritingCache {
             .where((key) => !snapshot.containsKey(key))
             .toList();
 
+        // Before the records, so an interrupted persist can't leave a
+        // fragment that looks like garbage on the next start.
+        final retained = _delegate.exportRetained();
+        if (!const SetEquality<String>().equals(retained, _lastRetained)) {
+          await _box.put(_retainedKey, {for (final id in retained) id: true});
+          _lastRetained = retained;
+        }
         if (toPut.isNotEmpty) await _box.putAll(toPut);
         if (toDelete.isNotEmpty) await _box.deleteAll(toDelete);
 

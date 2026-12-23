@@ -13,14 +13,19 @@ Findings were reproduced with throwaway tests unless marked *(read, not tested)*
 - [x] **`LoggerLink` in release builds** pretty-printed every response, then `Logger.boxed` dropped it (about 5 ms for 213 KB with full debug logging). Return first.
 - [x] **Inspector redaction** rebuilt its regexes for every JSON key (16.6 ms for 213 KB). Remember the verdict per key within one walk. Now 0.87 ms.
 
-## Phase 3: cache behaviour (minor, not started)
+## Phase 3: cache behaviour (minor)
 
-- [ ] `writeQuery` notifies watchers of other queries that share a changed entity (`_notifyDependents`), as mutations already do.
-- [ ] Free records no query reaches when queries are evicted. 5,000 records remained after evicting all 50 test queries. `HiveCache` persists scan the whole store: 1.3 ms at 100 records, 9.7 ms at 50,000. Decide first what happens to records written by `writeFragment`/`writeResult` that no query references.
+- [x] `writeQuery` notifies watchers of other queries that share a changed entity (`_notifyDependents`), as mutations already do.
+- [x] Embedded objects with the same `__typename` merge, otherwise the item above would push one query's missing fields to another's watchers.
+- [x] Free records no query reaches when queries are evicted. 5,000 records remained after evicting all 50 test queries. `HiveCache` persists scan the whole store: 1.3 ms at 100 records, 9.7 ms at 50,000. Decided: `writeFragment` records are kept, `writeResult` ones are not. Cleanup takes 3 ms at 10,000 records and 17 ms at 50,000, once per burst of evictions.
 
 ## Phase 4: v2.0 only (not started)
 
 - [ ] Store fields by selection and arguments. `posts(first: 10)` and `posts(first: 20)` on one entity share a field today *(read, not tested)*. Also makes circular data cacheable. Breaks the storage format.
+
+## Noticed, not changed
+
+- `client_test.dart`, "dispose() cancels pending GC and refetchInterval timers", is flaky under CPU load: 9 failures in 1,000 runs, the same on `2e5c1ea`.
 
 ## Not planned
 

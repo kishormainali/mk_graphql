@@ -3,6 +3,9 @@
 - **Fix**: an optimistic response's nested entities were written to the real cache and stayed there after the request failed or finished. They now live only in the optimistic layer. `watchQuery` streams showing one of those entities emit when the layer is added and again when it is removed.
 - **Fix**: `HiveCache.open` threw `StackOverflowError` when persisted entities referred back to each other. Such queries read as a cache miss.
 - **Fix**: after reopening a `HiveCache`, entities nested in a plain object (e.g. `users { nodes { ... } }`) came back as unresolved references.
+- **Behavior change**: `watchQuery` streams also emit when a *different* query's response changes an entity they show, as they already did for mutations. Nothing is emitted when the watched data is unchanged.
+- **Behavior change**: evicting a query (`evict`, `invalidateQueries`, `cacheTime`) also frees the entities no cached query references any more, in memory and in the `HiveCache` box. Records stored with `writeFragment` are kept; entities known only from a mutation or subscription result are not. Unreferenced records already in an existing box are kept, since they may be fragments: `clear()` removes them.
+- **Fix**: two queries selecting different fields of the same embedded object (same `__typename`, no id) no longer drop each other's fields.
 - **Perf**: release builds no longer format request and response logs that are never printed.
 
 ## 1.7.1

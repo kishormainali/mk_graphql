@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:collection/collection.dart';
+import 'package:meta/meta.dart';
 
 import '../core/request.dart';
 import '../core/request_key.dart';
@@ -58,6 +59,17 @@ class InMemoryCache implements Cache, ResultWritingCache {
   /// The request behind each key in [_watchers], so a dependency-driven
   /// notification can re-read it.
   final Map<String, GraphQLRequest> _watchedRequests = {};
+
+  /// Ids the app stored itself with [writeFragment]: kept by [_collectGarbage]
+  /// even when no query references them.
+  final Set<String> _retained = {};
+
+  bool _gcScheduled = false;
+
+  /// Called after [_collectGarbage] removed records, so [HiveCache] can
+  /// remove them from disk too.
+  @internal
+  void Function()? onGarbageCollected;
 
   static const _deepEquals = DeepCollectionEquality();
 
@@ -123,11 +135,14 @@ class InMemoryCache implements Cache, ResultWritingCache {
       // otherwise pays for two full tree walks where one already visits
       // every field.
       final typenames = <String>{};
-      final normalized = _normalize(json, typenames);
+      // Only worth comparing records when someone could be told about it.
+      final changed = _watchers.isEmpty ? null : <String>{};
+      final normalized = _normalize(json, typenames, changed);
       _store.set(queryKey, normalized);
       _trackQuery(key, DateTime.now(), typenames);
       _version++;
       _notifyWatchers(request);
+      if (changed != null) _notifyDependents(changed, except: key);
     }
   }
 
@@ -157,6 +172,9 @@ class InMemoryCache implements Cache, ResultWritingCache {
       _store.set(id, normalized);
       if (!_deepEquals.equals(before, _store.get(id))) changed.add(id);
     }
+    _retained.add(
+      RecordSource.isRef(normalized) ? RecordSource.getRefId(normalized) : id,
+    );
     _version++;
     _notifyDependents(changed);
   }
@@ -170,23 +188,27 @@ class InMemoryCache implements Cache, ResultWritingCache {
     if (json is! Map<String, dynamic>) return;
     final changed = <String>{};
     _normalize(json, null, changed);
+    if (changed.isEmpty) return;
+    _version++;
     _notifyDependents(changed);
   }
 
   /// Re-reads and re-emits every watched query whose last read touched a
   /// record in [changed] — and only if what it reads actually differs from
-  /// what it last read.
-  void _notifyDependents(Set<String> changed) {
+  /// what it last read. [except] is a query key that was already notified.
+  ///
+  /// Callers bump [_version] first.
+  void _notifyDependents(Set<String> changed, {String? except}) {
     if (changed.isEmpty) return;
-    _version++;
     for (final entry in _watchers.entries.toList()) {
       final key = entry.key;
+      if (key == except) continue;
       final deps = _queryDeps[key];
       final request = _watchedRequests[key];
       if (deps == null || request == null || !deps.any(changed.contains))
         continue;
 
-      final previous = _readCache[key]?.json;
+      final previous = _readCache[key];
       final next = _readEntry(request);
       if (next == null) {
         // Rolled back to nothing: only the optimistic layer held this query.
@@ -197,7 +219,13 @@ class InMemoryCache implements Cache, ResultWritingCache {
         }
         continue;
       }
-      if (previous != null && _deepEquals.equals(previous, next.json)) continue;
+      // Equal data with different JSON: the record gained a field this query
+      // doesn't select.
+      if (previous != null &&
+          (previous.data == next.data ||
+              _deepEquals.equals(previous.json, next.json))) {
+        continue;
+      }
       for (final controller in entry.value.toList()) {
         controller.add(next.data);
       }
@@ -207,6 +235,7 @@ class InMemoryCache implements Cache, ResultWritingCache {
   @override
   void evict(String key) {
     _store.delete(key);
+    _retained.remove(key);
     if (key.startsWith('ROOT_QUERY:')) {
       final requestKey = key.substring('ROOT_QUERY:'.length);
       _untrackQuery(requestKey);
@@ -214,6 +243,58 @@ class InMemoryCache implements Cache, ResultWritingCache {
       _queryDeps.remove(requestKey);
     }
     _version++;
+    _scheduleGarbageCollection();
+  }
+
+  /// One pass per burst of evictions (`invalidateQueries` evicts in a loop).
+  void _scheduleGarbageCollection() {
+    if (_gcScheduled) return;
+    _gcScheduled = true;
+    scheduleMicrotask(() {
+      _gcScheduled = false;
+      _collectGarbage();
+    });
+  }
+
+  /// Deletes every record that no cached query, [writeFragment] record or
+  /// optimistic layer reaches.
+  // ponytail: walks the whole store; collect incrementally if caches of
+  // 50k+ records evict often.
+  void _collectGarbage() {
+    final reachable = _reachableRecords();
+    final garbage = _store
+        .toMap()
+        .keys
+        .where((key) => !reachable.contains(key))
+        .toList();
+    if (garbage.isEmpty) return;
+    garbage.forEach(_store.delete);
+    onGarbageCollected?.call();
+  }
+
+  Set<String> _reachableRecords() {
+    final layers = [for (final l in _optimisticLayers.values) l.toMap()];
+    final reachable = <String>{
+      ..._store.toMap().keys.where((key) => key.startsWith('ROOT_QUERY:')),
+      ..._retained,
+      for (final layer in layers) ...layer.keys,
+    };
+    final pending = <dynamic>[
+      for (final key in reachable) _store.get(key),
+      for (final layer in layers) ...layer.values,
+    ];
+    while (pending.isNotEmpty) {
+      final value = pending.removeLast();
+      if (RecordSource.isRef(value)) {
+        final id = RecordSource.getRefId(value);
+        if (reachable.add(id)) pending.add(_store.get(id));
+      } else if (value is Map) {
+        pending.addAll(value.values);
+      } else if (value is List) {
+        pending.addAll(value);
+      }
+    }
+    return reachable;
   }
 
   @override
@@ -227,6 +308,7 @@ class InMemoryCache implements Cache, ResultWritingCache {
   void clear() {
     _store.clear();
     _optimisticLayers.clear();
+    _retained.clear();
     _writtenAt.clear();
     _queryTypenames.clear();
     _keysByOperation.clear();
@@ -293,7 +375,9 @@ class InMemoryCache implements Cache, ResultWritingCache {
   @override
   void removeOptimistic(String requestId) {
     final layer = _optimisticLayers.remove(requestId);
-    if (layer != null) _notifyDependents(layer.toMap().keys.toSet());
+    if (layer == null) return;
+    _version++;
+    _notifyDependents(layer.toMap().keys.toSet());
   }
 
   @override
@@ -366,7 +450,8 @@ class InMemoryCache implements Cache, ResultWritingCache {
     // fields a layer doesn't mention still come from the record beneath it.
     for (final layer in _optimisticLayers.values) {
       final overlay = layer.get(key);
-      if (overlay != null) record = {...?record, ...overlay};
+      if (overlay != null)
+        record = RecordSource.merge(record ?? const {}, overlay);
     }
     return record;
   }
@@ -548,9 +633,14 @@ class InMemoryCache implements Cache, ResultWritingCache {
   /// disk-persisted `HiveCache` value must never be treated as fresher than
   /// it can actually know it is, since the write that produced it may be
   /// long gone (a previous app run, possibly days ago).
+  ///
+  /// [retained] is a previous [exportRetained]. Without it there is no telling
+  /// which records came from [writeFragment], so every record no query
+  /// references is kept.
   void seed(
     Map<String, Map<String, dynamic>> records, {
     Map<String, int>? writtenAt,
+    Iterable<String>? retained,
   }) {
     for (final entry in records.entries) {
       _store.set(entry.key, entry.value);
@@ -572,8 +662,18 @@ class InMemoryCache implements Cache, ResultWritingCache {
         _collectTypenames(entry.value),
       );
     }
+    if (retained != null) {
+      _retained.addAll(retained);
+    } else {
+      final reachable = _reachableRecords();
+      _retained.addAll(records.keys.where((k) => !reachable.contains(k)));
+    }
     _version++;
   }
+
+  /// Ids stored with [writeFragment] — for [HiveCache] to persist alongside
+  /// [exportAll].
+  Set<String> exportRetained() => Set.of(_retained);
 
   /// When each query was written, as milliseconds since the epoch — for
   /// [HiveCache] to persist alongside [exportAll].

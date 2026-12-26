@@ -42,6 +42,9 @@ class GraphQLPaginator<TData, TVars, TItem> {
   TData? _lastData;
   TData? _accumulatedData;
 
+  /// Counts loads, so a reply can tell that a newer load has replaced its own.
+  int _latestLoad = 0;
+
   GraphQLPaginator({
     required this.client,
     required this.initialRequest,
@@ -179,17 +182,28 @@ class GraphQLPaginator<TData, TVars, TItem> {
   Future<List<TItem>> loadInitial({CancelToken? cancelToken}) async {
     if (_state.isLoading || _state.isLoadingMore) return _state.items;
     _emit(_state.copyWith(isLoading: true, error: null));
-    _currentRequest = _baseRequest;
+    return _loadFirstPage(_baseRequest, cancelToken);
+  }
+
+  /// Fetches [request] and replaces the items with its result, unless a newer
+  /// load has started by the time it answers.
+  Future<List<TItem>> _loadFirstPage(
+    GraphQLRequest<TData, TVars> request,
+    CancelToken? cancelToken,
+  ) async {
+    final load = ++_latestLoad;
+    _currentRequest = request;
 
     try {
-      final data = await client.future(_baseRequest, cancelToken: cancelToken);
+      final data = await client.future(request, cancelToken: cancelToken);
+      if (load != _latestLoad) return _state.items;
       _lastData = data;
       _accumulatedData = data;
       final newItems = getItems(data);
       final hasMoreNext =
           nextVariables(
             lastData: data,
-            currentVars: _baseRequest.variables,
+            currentVars: request.variables,
             totalLoaded: newItems.length,
           ) !=
           null;
@@ -205,6 +219,7 @@ class GraphQLPaginator<TData, TVars, TItem> {
       );
       return newItems;
     } catch (e) {
+      if (load != _latestLoad) return _state.items;
       _emit(_state.copyWith(isLoading: false, error: e));
       return _state.items;
     }
@@ -239,9 +254,11 @@ class GraphQLPaginator<TData, TVars, TItem> {
       fetchPolicy: FetchPolicy.networkOnly,
     );
     _currentRequest = nextReq;
+    final load = ++_latestLoad;
 
     try {
       final data = await client.future(nextReq, cancelToken: cancelToken);
+      if (load != _latestLoad) return _state.items;
       _lastData = data;
       if (_accumulatedData != null) {
         _accumulatedData = autoMergeGraphQLData(
@@ -278,6 +295,7 @@ class GraphQLPaginator<TData, TVars, TItem> {
       );
       return merged;
     } catch (e) {
+      if (load != _latestLoad) return _state.items;
       _emit(_state.copyWith(isLoadingMore: false, error: e));
       return _state.items;
     }
@@ -287,41 +305,12 @@ class GraphQLPaginator<TData, TVars, TItem> {
   /// back to [initialRequest] (clearing temporary search/filters) and returning the refreshed [items].
   Future<List<TItem>> refetch({CancelToken? cancelToken}) async {
     if (_state.isLoading) return _state.items;
-    _emit(_state.copyWith(isLoading: true, error: null));
-
-    final refreshReq = initialRequest.copyWithFetchPolicy(
-      FetchPolicy.networkOnly,
-    );
+    _emit(_state.copyWith(isLoading: true, isLoadingMore: false, error: null));
     _baseRequest = initialRequest;
-    _currentRequest = refreshReq;
-
-    try {
-      final data = await client.future(refreshReq, cancelToken: cancelToken);
-      _lastData = data;
-      _accumulatedData = data;
-      final newItems = getItems(data);
-      final hasMoreNext =
-          nextVariables(
-            lastData: data,
-            currentVars: refreshReq.variables,
-            totalLoaded: newItems.length,
-          ) !=
-          null;
-
-      _emit(
-        PaginationState<TItem>(
-          items: newItems,
-          isLoading: false,
-          isLoadingMore: false,
-          hasMore: hasMoreNext,
-          error: null,
-        ),
-      );
-      return newItems;
-    } catch (e) {
-      _emit(_state.copyWith(isLoading: false, error: e));
-      return _state.items;
-    }
+    return _loadFirstPage(
+      initialRequest.copyWithFetchPolicy(FetchPolicy.networkOnly),
+      cancelToken,
+    );
   }
 
   /// Updates the base request (e.g. for searching or filtering), resets pagination
@@ -329,13 +318,15 @@ class GraphQLPaginator<TData, TVars, TItem> {
   ///
   /// By default [clearItems] is true to immediately clear the list while loading the new results.
   /// If set to false, previous items remain visible with [isLoading: true] until new data arrives.
+  ///
+  /// Replaces any load still in flight: its reply is ignored, and its future
+  /// completes with the current [items].
   Future<List<TItem>> updateRequest(
     GraphQLRequest<TData, TVars> newRequest, {
     bool clearItems = true,
     CancelToken? cancelToken,
   }) async {
     _baseRequest = newRequest;
-    _currentRequest = newRequest;
     _lastData = null;
     _accumulatedData = null;
 
@@ -349,33 +340,7 @@ class GraphQLPaginator<TData, TVars, TItem> {
       ),
     );
 
-    try {
-      final data = await client.future(newRequest, cancelToken: cancelToken);
-      _lastData = data;
-      _accumulatedData = data;
-      final newItems = getItems(data);
-      final hasMoreNext =
-          nextVariables(
-            lastData: data,
-            currentVars: newRequest.variables,
-            totalLoaded: newItems.length,
-          ) !=
-          null;
-
-      _emit(
-        PaginationState<TItem>(
-          items: newItems,
-          isLoading: false,
-          isLoadingMore: false,
-          hasMore: hasMoreNext,
-          error: null,
-        ),
-      );
-      return newItems;
-    } catch (e) {
-      _emit(_state.copyWith(isLoading: false, error: e));
-      return _state.items;
-    }
+    return _loadFirstPage(newRequest, cancelToken);
   }
 
   /// Updates the variables on the base request (for searching, sorting, or filtering)

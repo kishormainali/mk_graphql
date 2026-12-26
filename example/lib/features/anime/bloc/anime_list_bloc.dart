@@ -22,9 +22,6 @@ class AnimeListBloc extends Bloc<AnimeListEvent, AnimeListState> {
   >
   _paginator;
 
-  Future<void> _queue = Future.value();
-  int _latest = 0;
-
   AnimeListBloc(this._client) : super(const AnimeListState()) {
     _initPaginator();
 
@@ -67,27 +64,20 @@ class AnimeListBloc extends Bloc<AnimeListEvent, AnimeListState> {
     sort: [state.currentSort],
   );
 
-  /// Runs loads one after another and skips any that a newer one replaced. The
-  /// paginator shows whichever reply arrives last, so with two in flight an old
-  /// search could end up on screen.
-  Future<void> _load(Future<void> Function() load) {
-    final ticket = ++_latest;
-    return _queue = _queue.then((_) async {
-      if (ticket == _latest) await load();
-    });
-  }
-
   /// Shows the saved copy at once if there is one, then brings it up to date.
-  Future<void> _showResults() => _load(() async {
-    final ticket = _latest;
-    final request = GetAnimePageReq(variables: _filters);
+  Future<void> _showResults() async {
+    final filters = _filters;
+    final request = GetAnimePageReq(variables: filters);
     final isSaved = _client.cache.writtenAt(request) != null;
     await _paginator.applyVariables(
-      _filters,
+      filters,
       fetchPolicy: FetchPolicy.cacheFirst,
     );
-    if (isSaved && ticket == _latest) await _fetchFirstPage();
-  });
+    // Skipped when a newer search or a refresh has taken over meanwhile.
+    if (isSaved && identical(_paginator.currentVariables, filters)) {
+      await _fetchFirstPage();
+    }
+  }
 
   /// Keeps the current items on screen until the new ones are here.
   Future<void> _fetchFirstPage() => _paginator.applyVariables(
@@ -137,14 +127,14 @@ class AnimeListBloc extends Bloc<AnimeListEvent, AnimeListState> {
         _paginator.isLoadingMore) {
       return;
     }
-    await _load(_paginator.loadNext);
+    await _paginator.loadNext();
   }
 
   Future<void> _onRefreshed(
     AnimeListRefreshed event,
     Emitter<AnimeListState> emit,
   ) => Future.wait([
-    _load(_fetchFirstPage),
+    _fetchFirstPage(),
     if (state.availableGenres.isEmpty) _loadGenres(emit),
   ]);
 

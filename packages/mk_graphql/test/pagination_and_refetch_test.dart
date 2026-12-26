@@ -31,6 +31,21 @@ class _HeldPageLink extends Link {
   }
 }
 
+/// Holds every request until the test answers it, in any order.
+class _ManualLink extends Link {
+  final _replies = <int, Completer<List<String>>>{};
+
+  Completer<List<String>> reply(int offset) =>
+      // A reply may fail before the request is listened to.
+      _replies.putIfAbsent(offset, () => Completer()..future.ignore());
+
+  @override
+  Stream<gql.Response> request(gql.Request req, [NextLink? forward]) async* {
+    final items = await reply(req.variables['offset'] as int).future;
+    yield gql.Response(data: {'items': items}, response: const {});
+  }
+}
+
 // Test Types
 class _PageVars {
   final int offset;
@@ -409,6 +424,150 @@ void main() {
         ]);
       },
     );
+  });
+
+  group('GraphQLPaginator overlapping loads', () {
+    late _ManualLink link;
+    late GraphQLClient client;
+    late GraphQLPaginator<_PageData, _PageVars, String> paginator;
+
+    // A filter is an offset of its own here: 0, 100, 200. Page 2 is +2.
+    _PageVars filter(int offset) => _PageVars(offset: offset, limit: 2);
+
+    setUp(() {
+      link = _ManualLink();
+      client = GraphQLClient.fromLink(
+        link,
+        defaultFetchPolicy: FetchPolicy.cacheFirst,
+      );
+      paginator = GraphQLPaginator.offset(
+        client: client,
+        initialRequest: _PageReq(filter(0)),
+        getItems: (data) => data.items,
+        updateOffset: (current, offset, limit) =>
+            _PageVars(offset: current.offset + limit, limit: limit),
+        limit: 2,
+      );
+    });
+
+    tearDown(() {
+      paginator.dispose();
+      client.dispose();
+    });
+
+    test(
+      'an older filter that answers last does not replace the newer',
+      () async {
+        final older = paginator.applyVariables(filter(100));
+        final newer = paginator.applyVariables(filter(200));
+
+        link.reply(200).complete(['new1', 'new2']);
+        expect(await newer, ['new1', 'new2']);
+        link.reply(100).complete(['old']);
+
+        expect(await older, ['new1', 'new2']);
+        expect(paginator.items, ['new1', 'new2']);
+        expect(paginator.accumulatedData?.items, ['new1', 'new2']);
+        expect(paginator.hasMore, isTrue);
+      },
+    );
+
+    test(
+      'an older filter that answers first does not end the loading',
+      () async {
+        final older = paginator.applyVariables(filter(100));
+        final newer = paginator.applyVariables(filter(200));
+
+        link.reply(100).complete(['old']);
+        await older;
+        expect(paginator.items, isEmpty);
+        expect(paginator.isLoading, isTrue);
+
+        link.reply(200).complete(['new']);
+        expect(await newer, ['new']);
+      },
+    );
+
+    test('an older filter that fails late does not show its error', () async {
+      final older = paginator.applyVariables(filter(100));
+      final newer = paginator.applyVariables(filter(200));
+
+      link.reply(200).complete(['new']);
+      await newer;
+      link.reply(100).completeError(Exception('old'));
+      await older;
+
+      expect(paginator.items, ['new']);
+      expect(paginator.state.error, isNull);
+    });
+
+    test('a first page that lands after a filter change is dropped', () async {
+      final first = paginator.loadInitial();
+      final filtered = paginator.applyVariables(filter(100));
+
+      link.reply(100).complete(['new']);
+      await filtered;
+      link.reply(0).complete(['old']);
+      await first;
+
+      expect(paginator.items, ['new']);
+    });
+
+    test('a next page that lands after a filter change is not added to it, '
+        'nor cached under it', () async {
+      link.reply(0).complete(['a', 'b']);
+      await paginator.loadInitial();
+      final next = paginator.loadNext();
+      final filtered = paginator.applyVariables(filter(100));
+
+      link.reply(100).complete(['new1', 'new2']);
+      await filtered;
+      link.reply(2).complete(['c', 'd']);
+      await next;
+
+      expect(paginator.items, ['new1', 'new2']);
+      expect(client.cache.readQuery(_PageReq(filter(100)))?.items, [
+        'new1',
+        'new2',
+      ]);
+
+      // The next page still continues from the new filter.
+      link.reply(102).complete(['new3']);
+      expect(await paginator.loadNext(), ['new1', 'new2', 'new3']);
+    });
+
+    test('a next page that fails after a filter change is ignored', () async {
+      link.reply(0).complete(['a', 'b']);
+      await paginator.loadInitial();
+      final next = paginator.loadNext();
+      final filtered = paginator.applyVariables(filter(100));
+
+      link.reply(2).completeError(Exception('old'));
+      await next;
+      expect(paginator.state.error, isNull);
+
+      link.reply(100).complete(['new']);
+      expect(await filtered, ['new']);
+    });
+
+    test('a failed refetch replaces a next page still loading', () async {
+      link.reply(0).complete(['a', 'b']);
+      await paginator.loadInitial();
+      final next = paginator.loadNext();
+      link._replies[0] = Completer();
+      final refetch = paginator.refetch();
+
+      link.reply(2).complete(['c', 'd']);
+      await next;
+      expect(paginator.items, ['a', 'b']);
+
+      link.reply(0).completeError(Exception('offline'));
+      await refetch;
+      expect(paginator.items, ['a', 'b']);
+      expect(paginator.state.error, isNotNull);
+      expect(paginator.isLoading, isFalse);
+      expect(paginator.isLoadingMore, isFalse);
+    });
   });
 
   group('GraphQLPaginator Automatic Accumulation Tests', () {

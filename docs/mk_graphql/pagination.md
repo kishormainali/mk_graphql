@@ -144,6 +144,7 @@ Stops when `getHasNextPage` returns `false` or `getEndCursor` is null or empty.
 
 ### Filter & Search Lifecycle: Reset vs Persistence
 - **`applyVariables(...)` / `updateVariables(...)`**: Use when users type into a search bar or toggle a filter chip. Only the modified fields change; existing filter values and sort selections are preserved. Page is reset to 1 to show the new query results.
+- **Overlapping loads**: Changing a filter or refetching replaces a load that is still running. Its late reply or error is ignored, and its future completes with the current `items`.
 - **`loadNext(...)` (Infinite Scroll)**: Persists all current filter, search, and sort variables, requesting `page + 1` and accumulating newly loaded items into `items`.
 - **`refetch(...)` (Pull to Refresh)**: Restores `_baseRequest = initialRequest`, clearing transient filters and search queries to restore the default initial view.
 

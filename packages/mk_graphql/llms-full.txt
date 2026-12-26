@@ -589,7 +589,7 @@ API:
 
 Properties: `items` (`List<TItem>`), `accumulatedData` (`TData?`), `itemsStream` (`Stream<List<TItem>>`, deduped), `state` (`PaginationState<TItem>`: `items`, `isLoading`, `isLoadingMore`, `hasMore`, `error`), `stream` (`Stream<PaginationState<TItem>>`), `isLoading`, `isLoadingMore`, `hasMore`.
 
-Filter/search lifecycle: `applyVariables`/`updateVariables` for search bars / filter chips (resets to page 1, keeps other filters); `loadNext` for infinite scroll (persists all current filters, accumulates); `refetch` for pull-to-refresh (clears transient filters back to `initialRequest`).
+Filter/search lifecycle: `applyVariables`/`updateVariables` for search bars / filter chips (resets to page 1, keeps other filters); `loadNext` for infinite scroll (persists all current filters, accumulates); `refetch` for pull-to-refresh (clears transient filters back to `initialRequest`). A filter change or refetch replaces a load still running: its late reply or error is ignored, and its future completes with the current `items`.
 
 ### Flutter widget example
 

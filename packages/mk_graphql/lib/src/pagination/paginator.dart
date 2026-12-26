@@ -38,6 +38,7 @@ class GraphQLPaginator<TData, TVars, TItem> {
   final StreamController<PaginationState<TItem>> _stateController =
       StreamController<PaginationState<TItem>>.broadcast();
 
+  /// The last request that succeeded, which [_lastData] answers.
   GraphQLRequest<TData, TVars>? _currentRequest;
   TData? _lastData;
   TData? _accumulatedData;
@@ -192,11 +193,11 @@ class GraphQLPaginator<TData, TVars, TItem> {
     CancelToken? cancelToken,
   ) async {
     final load = ++_latestLoad;
-    _currentRequest = request;
 
     try {
       final data = await client.future(request, cancelToken: cancelToken);
       if (load != _latestLoad) return _state.items;
+      _currentRequest = request;
       _lastData = data;
       _accumulatedData = data;
       final newItems = getItems(data);
@@ -253,12 +254,12 @@ class GraphQLPaginator<TData, TVars, TItem> {
       variables: nextVars,
       fetchPolicy: FetchPolicy.networkOnly,
     );
-    _currentRequest = nextReq;
     final load = ++_latestLoad;
 
     try {
       final data = await client.future(nextReq, cancelToken: cancelToken);
       if (load != _latestLoad) return _state.items;
+      _currentRequest = nextReq;
       _lastData = data;
       if (_accumulatedData != null) {
         _accumulatedData = autoMergeGraphQLData(
@@ -304,8 +305,10 @@ class GraphQLPaginator<TData, TVars, TItem> {
   /// Refetches from page 1 using [FetchPolicy.networkOnly], resetting pagination
   /// back to [initialRequest] (clearing temporary search/filters) and returning the refreshed [items].
   Future<List<TItem>> refetch({CancelToken? cancelToken}) async {
-    if (_state.isLoading) return _state.items;
     _emit(_state.copyWith(isLoading: true, isLoadingMore: false, error: null));
+    // The items on screen belong to a filter: if this fails, the next page must
+    // not be added to them.
+    if (!identical(_baseRequest, initialRequest)) _lastData = null;
     _baseRequest = initialRequest;
     return _loadFirstPage(
       initialRequest.copyWithFetchPolicy(FetchPolicy.networkOnly),

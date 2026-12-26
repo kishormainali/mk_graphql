@@ -568,6 +568,58 @@ void main() {
       expect(paginator.isLoading, isFalse);
       expect(paginator.isLoadingMore, isFalse);
     });
+
+    test('a refetch replaces a filter that is still loading', () async {
+      final filtered = paginator.applyVariables(filter(100));
+      final refetch = paginator.refetch();
+
+      link.reply(100).complete(['filtered']);
+      await filtered;
+      link.reply(0).complete(['all']);
+
+      expect(await refetch, ['all']);
+      expect(paginator.items, ['all']);
+    });
+
+    test('a next page that failed is asked for again', () async {
+      link.reply(0).complete(['a', 'b']);
+      await paginator.loadInitial();
+      link.reply(2).completeError(Exception('offline'));
+      await paginator.loadNext();
+
+      link._replies[2] = Completer()..complete(['c']);
+      link.reply(4).complete(['skipped to']);
+      expect(await paginator.loadNext(), ['a', 'b', 'c']);
+    });
+
+    test('after a failed refetch, loadNext does not add to the filtered '
+        'items', () async {
+      link.reply(100).complete(['new1', 'new2']);
+      await paginator.applyVariables(filter(100));
+      link.reply(0).completeError(Exception('offline'));
+      await paginator.refetch();
+      expect(paginator.items, ['new1', 'new2']);
+
+      link._replies[0] = Completer()..complete(['a', 'b']);
+      link.reply(2).complete(['c']);
+      expect(await paginator.loadNext(), ['a', 'b']);
+      expect(client.cache.readQuery(_PageReq(filter(0)))?.items, ['a', 'b']);
+      expect(await paginator.loadNext(), ['a', 'b', 'c']);
+    });
+
+    test('after a failed refetch without a filter, loadNext continues where '
+        'the list ends', () async {
+      link.reply(0).complete(['a', 'b']);
+      await paginator.loadInitial();
+      link.reply(2).complete(['c', 'd']);
+      await paginator.loadNext();
+      link._replies[0] = Completer()..future.ignore();
+      link.reply(0).completeError(Exception('offline'));
+      await paginator.refetch();
+
+      link.reply(4).complete(['e']);
+      expect(await paginator.loadNext(), ['a', 'b', 'c', 'd', 'e']);
+    });
   });
 
   group('GraphQLPaginator Automatic Accumulation Tests', () {

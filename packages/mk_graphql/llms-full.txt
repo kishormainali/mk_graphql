@@ -434,7 +434,8 @@ Genuinely normalized, similar in spirit to Apollo Client's `InMemoryCache`:
 - Reading denormalizes: a write to one operation's result that touches a shared entity is immediately visible when reading/watching any other operation referencing that same entity — no manual invalidation needed.
 - Requires `__typename` in responses, which is why `TypenameLink` (`addTypename: true`) is on by default. **Do not disable it unless your server rejects the extra field.**
 - Custom `keyGetter` via `InMemoryCache(keyGetter: ...)` if your schema's identity field isn't `id`/`_id`.
-- Does *not* deep-merge partial selections of the same entity (shallow record replace/merge), and does not garbage-collect orphaned records — `evict`/`clear` are manual.
+- Writes to the same record merge field by field. An embedded object without an id is merged the same way when both sides have the same `__typename`. Lists and JSON scalars are replaced.
+- After an eviction (`evict`, `invalidateQueries`, `cacheTime`), entity records no cached query references are deleted, from disk too with `HiveCache`. Records stored with `writeFragment` are kept until evicted or `clear()`ed; entities that came only from a mutation or subscription result are not kept. Nothing is freed while nothing is evicted.
 
 ### Watching the cache
 

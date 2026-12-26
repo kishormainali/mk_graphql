@@ -44,7 +44,7 @@ The generator emits concrete subclasses per operation (`GetUserReq`, `CreatePost
 | `request(req, {cancelToken})` | `Stream<GraphQLResponse<TData>>` | Low-level: yields raw responses (cache/network/optimistic), never throws. |
 | `watchQuery(req)` | `Stream<TData?>` | Subscribes to cache updates for this request's cache key, independent of network activity. |
 | `isAuthenticated` | `Future<bool>` | Whether `TokenStorage.i` holds an access token (stored, not server-validated). See [Authentication](authentication.md). |
-| `dispose()` | `Future<void>` | Clears revoke-token listeners, clears cache, disposes link pipeline. |
+| `dispose()` | `Future<void>` | Clears revoke-token listeners and a cache the client created itself, disposes link pipeline. |
 
 ---
 

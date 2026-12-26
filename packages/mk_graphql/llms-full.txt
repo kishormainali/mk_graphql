@@ -119,7 +119,7 @@ final fresh = await client.refetch(myReq);
 | `isAuthenticated` | `Future<bool>` | Whether `TokenStorage.i` holds an access token (stored, not server-validated). |
 | `invalidateQueries({operationNames, types, refetchActive})` | `Future<void>` | Evicts and optionally background-refetches matching cached queries. See section 6. |
 | `notifyReconnected()` / `notifyAppResumed()` / `notifyAppPaused()` | `void` | Refetch/pause triggers — see section 6. |
-| `dispose()` | `Future<void>` | Clears revoke-token listeners, clears cache, disposes link pipeline. |
+| `dispose()` | `Future<void>` | Clears revoke-token listeners and a cache the client created itself, disposes link pipeline. |
 
 Every `GraphQLRequest` also has extension methods mirroring the client API: `req.execute(client)`, `req.refetch(client)`, `req.fetchMore(client, nextRequest: ...)`, `req.stream(client)`, `req.watch(client)`.
 
@@ -519,6 +519,8 @@ final client = await GraphQLClient.create(
 await client.dispose();
 await cache.close(); // instance method — hold the HiveCache, don't await inline
 ```
+
+`client.dispose()` leaves a cache you passed in alone, so its data is there on the next start. `cache.clear()` empties it: to remove a user's data at logout, call it after `client.dispose()` and before `cache.close()`.
 
 ---
 

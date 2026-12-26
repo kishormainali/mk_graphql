@@ -1,3 +1,10 @@
+## 1.8.1
+
+- **Fix**: `client.dispose()` emptied a `HiveCache`, on disk too, when followed by `cache.close()` as documented. It now clears only a cache the client created itself; call `cache.clear()` to empty your own.
+- **Fix**: queries whose entities refer back to each other (`user { posts { author } }`) are served from the cache. They were always a miss, and so was every other query that reached one of those entities.
+- **Behavior change**: a cached read returns only the fields its document selects, and `watchQuery` no longer emits for entities the query doesn't select. This only shows in hand-written requests that read more than they select.
+- **Behavior change**: `client.dispose()` no longer empties a cache you passed in. If your app relied on that to remove a user's data at logout, call `cache.clear()` after `dispose()`; otherwise the next user can see it.
+
 ## 1.8.0
 
 - **Behavior change**: `watchQuery` streams also emit when a *different* query's response changes an entity they show, as they already did for mutations. Nothing is emitted when the watched data is unchanged.

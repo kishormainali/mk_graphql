@@ -94,6 +94,26 @@ void main() {
       final data = await client.types();
       expect(data.schema.types.single.name, 'User');
     });
+
+    test('data that loops back is served from the cache', () async {
+      server.data = {
+        'user': {
+          ...user,
+          'posts': [
+            {'__typename': 'Post', 'id': '9', 'title': 'Hi', 'author': user},
+          ],
+        },
+      };
+      const by = UserBy(id: '1');
+      final fetched = await client.userPosts(by: by);
+
+      final cached = await client.userPosts(
+        by: by,
+        fetchPolicy: FetchPolicy.cacheOnly,
+      );
+      expect(cached, fetched);
+      expect(cached.user!.posts.single.author.name, 'Ada');
+    });
   });
 
   group('variables', () {

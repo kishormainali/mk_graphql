@@ -1,7 +1,9 @@
 import 'package:gql/ast.dart';
 import 'package:gql/language.dart';
 import 'package:recase/recase.dart';
+import '../../parser/graphql_parser.dart';
 import '../dart_codegen.dart' as codegen;
+import 'field_aliases.dart';
 import 'schema_generator.dart';
 
 class SchemaUtilityGenerator {
@@ -13,27 +15,30 @@ class SchemaUtilityGenerator {
     Map<String, String> customScalars = const {},
     List<UnionTypeDefinitionNode> unionTypes = const [],
     List<InterfaceTypeDefinitionNode> interfaceTypes = const [],
+    Map<OperationType, String> roots = ParsedGraphQLDocument.defaultRoots,
     required bool freezedPatterns,
     int maxSelectionDepth = 6,
+    // Collects the fields too deep for a selection.
+    Set<SchemaField>? omitted,
+    // Collects the fields selected under an alias.
+    Set<SchemaField>? aliased,
   }) {
     final buffer = StringBuffer();
-    final queryType = objectTypes.firstWhere((o) => o.name.value == 'Query',
-        orElse: () => ObjectTypeDefinitionNode(
-            name: NameNode(value: 'Query'), fields: []));
-    final mutationType = objectTypes.firstWhere(
-        (o) => o.name.value == 'Mutation',
-        orElse: () => ObjectTypeDefinitionNode(
-            name: NameNode(value: 'Mutation'), fields: []));
-
-    final subscriptionType = objectTypes.firstWhere(
-        (o) => o.name.value == 'Subscription',
-        orElse: () => ObjectTypeDefinitionNode(
-            name: NameNode(value: 'Subscription'), fields: []));
-
+    final rootNames = roots.values.toSet();
+    final usedNames = <String>{};
     final allFields = [
-      ...queryType.fields.map((f) => (field: f, opType: 'query')),
-      ...mutationType.fields.map((f) => (field: f, opType: 'mutation')),
-      ...subscriptionType.fields.map((f) => (field: f, opType: 'subscription')),
+      for (final MapEntry(key: type, value: rootName) in roots.entries)
+        for (final root in objectTypes)
+          if (root.name.value == rootName)
+            for (final field in root.fields)
+              // A field returning a root type has nothing to select.
+              if (!rootNames
+                  .contains(SchemaGenerator.unwrapTypeName(field.type)))
+                (
+                  field: field,
+                  opType: type.name,
+                  name: _operationName(field.name.value, type.name, usedNames),
+                ),
     ];
 
     if (allFields.isEmpty) {
@@ -43,6 +48,13 @@ class SchemaUtilityGenerator {
     final objectTypeMap = {for (final o in objectTypes) o.name.value: o};
     final unionTypeMap = {for (final u in unionTypes) u.name.value: u};
     final interfaceTypeMap = {for (final i in interfaceTypes) i.name.value: i};
+
+    final aliases = FieldAliases(
+      objects: objectTypeMap,
+      unions: unionTypeMap,
+      interfaces: interfaceTypeMap,
+      separator: FieldAliases.modelSeparator,
+    );
 
     // Memoizes buildSelectionSetNode's top-level result by return type name
     // across this loop — a CRUD-style schema commonly has several
@@ -55,15 +67,14 @@ class SchemaUtilityGenerator {
     final selectionSetMemo = <String, SelectionSetNode?>{};
 
     final takenNames = {...enumNames, ...inputNames};
-    // Root field name -> the wrapper class its Req parses into.
-    final wrapperNames = <String, String>{};
+    final argsByField = <FieldDefinitionNode, Map<String, FieldTypeInfo>>{};
 
     // 1. Generate Vars, result wrapper & Req classes for each operation field
     for (final item in allFields) {
       final field = item.field;
       final opType = item.opType;
       final rawName = field.name.value;
-      final name = rawName.pascalCase;
+      final name = item.name.pascalCase;
       final reqClassName = '${name}Req';
       final varsClassName = '${name}Vars';
       final returnTypeInfo = SchemaGenerator.parseFieldType(field.type,
@@ -71,41 +82,35 @@ class SchemaUtilityGenerator {
           inputNames: inputNames,
           scalarNames: scalarNames,
           customScalars: customScalars);
-      final wrapperName =
-          wrapperNames[rawName] = _wrapperName(name, takenNames);
+      final wrapperName = _wrapperName(name, takenNames);
 
       // 1a. Generate Vars Class
       final varFields = <String, FieldTypeInfo>{};
       for (final arg in field.args) {
-        final argTypeInfo = SchemaGenerator.parseFieldType(arg.type,
-            enumNames: enumNames,
-            inputNames: inputNames,
-            scalarNames: scalarNames,
-            customScalars: customScalars);
-        final defaultValueStr = SchemaGenerator.formatDefaultValue(
-            arg.defaultValue,
-            dartType: argTypeInfo.dartType);
-        varFields[arg.name.value] = FieldTypeInfo(
-          dartType: argTypeInfo.dartType,
-          isRequired: defaultValueStr == null && argTypeInfo.isRequired,
-          defaultValue: defaultValueStr,
-        );
+        varFields[arg.name.value] = SchemaGenerator.parseInputType(
+                arg.type, arg.defaultValue,
+                enumNames: enumNames,
+                inputNames: inputNames,
+                scalarNames: scalarNames,
+                customScalars: customScalars)
+            .describedBy(arg.description, arg.directives);
       }
-      buffer.writeln(codegen.emitSpec(codegen.freezedDataClass(
+      argsByField[field] = varFields;
+      buffer.writeln(codegen.emitDataClass(
         freezedPatterns: freezedPatterns,
         className: varsClassName,
         fields: varFields,
         includeIfNull: false,
-      )));
+      ));
 
       // The response data is the object holding the root field, as for a
       // .graphql operation: that lets a null, scalar or list result parse and
       // round-trip the cache, which stores only JSON objects.
-      buffer.writeln(codegen.emitSpec(codegen.freezedDataClass(
+      buffer.writeln(codegen.emitDataClass(
         freezedPatterns: freezedPatterns,
         className: wrapperName,
         fields: {rawName: returnTypeInfo},
-      )));
+      ));
 
       // 1b. Generate Request Class
       final argsStr = field.args
@@ -126,7 +131,10 @@ class SchemaUtilityGenerator {
               enumNames: enumNames,
               scalarNames: scalarNames,
               customScalars: customScalars,
+              rootNames: rootNames,
               maxDepth: maxSelectionDepth,
+              omitted: omitted,
+              aliases: aliases,
             );
       final selSetStr = selSetNode != null
           ? ' ${printNode(selSetNode).replaceAll(RegExp(r'\s+'), ' ')}'
@@ -134,7 +142,7 @@ class SchemaUtilityGenerator {
       final docStr =
           '$opType $name${argsStr.isNotEmpty ? "($argsStr)" : ""} { $rawName${callArgsStr.isNotEmpty ? "($callArgsStr)" : ""}$selSetStr }';
 
-      buffer.writeln(codegen.emitSpec(codegen.freezedRequestClass(
+      buffer.writeln(codegen.emitDeclaration(codegen.freezedRequestClass(
         freezedPatterns: freezedPatterns,
         reqClassName: reqClassName,
         varsClassName: varsClassName,
@@ -145,15 +153,18 @@ class SchemaUtilityGenerator {
       )));
     }
 
+    aliased?.addAll(aliases.applied);
+
     // 2. Generate GraphQLClient Extension with Future and Stream methods
+    buffer.write(codegen.declarationStart);
     buffer.writeln(
         '/// Auto-generated type-safe Schema Client Extension for GraphQLClient');
     buffer.writeln('extension SchemaGraphQLClientExtension on GraphQLClient {');
 
     for (final item in allFields) {
       final field = item.field;
-      final methodName = field.name.value.camelCase;
-      final opName = field.name.value.pascalCase;
+      final methodName = codegen.clientMethodName(item.name);
+      final opName = item.name.pascalCase;
       final reqClassName = '${opName}Req';
       final varsClassName = '${opName}Vars';
       final returnTypeInfo = SchemaGenerator.parseFieldType(field.type,
@@ -165,20 +176,6 @@ class SchemaUtilityGenerator {
           ? returnTypeInfo.dartType
           : '${returnTypeInfo.dartType}?';
 
-      final fieldArgs = <String, FieldTypeInfo>{};
-      for (final arg in field.args) {
-        final argTypeInfo = SchemaGenerator.parseFieldType(arg.type,
-            enumNames: enumNames,
-            inputNames: inputNames,
-            scalarNames: scalarNames,
-            customScalars: customScalars);
-        fieldArgs[arg.name.value] = FieldTypeInfo(
-          dartType: argTypeInfo.dartType,
-          isRequired: argTypeInfo.isRequired,
-          defaultValue: SchemaGenerator.formatDefaultValue(arg.defaultValue,
-              dartType: argTypeInfo.dartType),
-        );
-      }
       final emitMethods = item.opType == 'subscription'
           ? codegen.emitSubscriptionMethod
           : codegen.emitOperationMethodTriple;
@@ -187,7 +184,7 @@ class SchemaUtilityGenerator {
         modelClassName: resultType,
         reqClassName: reqClassName,
         varsClassName: varsClassName,
-        args: fieldArgs,
+        args: argsByField[field]!,
         unwrapField: SchemaGenerator.safeIdentifier(field.name.value),
       ));
     }
@@ -227,6 +224,7 @@ class SchemaUtilityGenerator {
       case 'Upload':
       case 'JSON':
       case 'JsonObject':
+      case 'JSONObject':
         return true;
     }
     final pascal = typeName.pascalCase;
@@ -250,10 +248,20 @@ class SchemaUtilityGenerator {
     Set<String> inputNames = const {},
     Set<String> scalarNames = const {},
     Map<String, String> customScalars = const {},
+    Set<String> rootNames = const {'Query', 'Mutation', 'Subscription'},
     Set<String> ancestors = const {},
     int depth = 0,
     int maxDepth = 6,
+    Set<SchemaField>? omitted,
+    FieldAliases? aliases,
+    // Skips nullable objects.
+    bool requiredOnly = false,
   }) {
+    aliases ??= FieldAliases(
+      objects: objectTypesByName,
+      unions: unionTypesByName,
+      interfaces: interfaceTypesByName,
+    );
     final typeName = SchemaGenerator.unwrapTypeName(type);
     if (_isScalarOrEnum(
       typeName,
@@ -269,11 +277,7 @@ class SchemaUtilityGenerator {
     }
 
     if (objectTypesByName.containsKey(typeName)) {
-      if (typeName == 'Query' ||
-          typeName == 'Mutation' ||
-          typeName == 'Subscription') {
-        return null;
-      }
+      if (rootNames.contains(typeName)) return null;
       final objType = objectTypesByName[typeName]!;
       final selections = <SelectionNode>[];
       final nextAncestors = {...ancestors, typeName};
@@ -296,7 +300,7 @@ class SchemaUtilityGenerator {
                 !unionTypesByName.containsKey(fieldTypeName) &&
                 !interfaceTypesByName.containsKey(fieldTypeName))) {
           selections.add(FieldNode(name: NameNode(value: fieldName)));
-        } else {
+        } else if (!requiredOnly || field.type.isNonNull) {
           final subSet = buildSelectionSetNode(
             type: field.type,
             objectTypesByName: objectTypesByName,
@@ -307,13 +311,19 @@ class SchemaUtilityGenerator {
             customScalars: customScalars,
             ancestors: nextAncestors,
             depth: depth + 1,
+            rootNames: rootNames,
             maxDepth: maxDepth,
+            omitted: omitted,
+            aliases: aliases,
+            requiredOnly: requiredOnly,
           );
           if (subSet != null && subSet.selections.isNotEmpty) {
             selections.add(FieldNode(
               name: NameNode(value: fieldName),
               selectionSet: subSet,
             ));
+          } else {
+            omitted?.add((type: typeName, field: fieldName));
           }
         }
       }
@@ -350,7 +360,7 @@ class SchemaUtilityGenerator {
                 !unionTypesByName.containsKey(fieldTypeName) &&
                 !interfaceTypesByName.containsKey(fieldTypeName))) {
           selections.add(FieldNode(name: NameNode(value: fieldName)));
-        } else {
+        } else if (!requiredOnly || field.type.isNonNull) {
           final subSet = buildSelectionSetNode(
             type: field.type,
             objectTypesByName: objectTypesByName,
@@ -361,7 +371,11 @@ class SchemaUtilityGenerator {
             customScalars: customScalars,
             ancestors: nextAncestors,
             depth: depth + 1,
+            rootNames: rootNames,
             maxDepth: maxDepth,
+            omitted: omitted,
+            aliases: aliases,
+            requiredOnly: requiredOnly,
           );
           if (subSet != null && subSet.selections.isNotEmpty) {
             selections.add(FieldNode(
@@ -384,16 +398,20 @@ class SchemaUtilityGenerator {
           enumNames: enumNames,
           scalarNames: scalarNames,
           customScalars: customScalars,
-          ancestors: ancestors,
+          ancestors: _forMember(impl.name.value, ancestors, typeName),
           // An inline fragment adds no nesting to the query.
+          rootNames: rootNames,
           depth: depth,
           maxDepth: maxDepth,
+          omitted: omitted,
+          aliases: aliases,
+          requiredOnly: requiredOnly || ancestors.contains(impl.name.value),
         );
         if (implSet != null && implSet.selections.isNotEmpty) {
           selections.add(InlineFragmentNode(
             typeCondition:
                 TypeConditionNode(on: NamedTypeNode(name: impl.name)),
-            selectionSet: implSet,
+            selectionSet: aliases.apply(implSet, impl.name.value, typeName),
           ));
         }
       }
@@ -410,7 +428,6 @@ class SchemaUtilityGenerator {
       final selections = <SelectionNode>[
         FieldNode(name: NameNode(value: '__typename')),
       ];
-      final nextAncestors = {...ancestors, typeName};
 
       for (final member in unionType.types) {
         final memberSet = buildSelectionSetNode(
@@ -421,16 +438,21 @@ class SchemaUtilityGenerator {
           enumNames: enumNames,
           scalarNames: scalarNames,
           customScalars: customScalars,
-          ancestors: nextAncestors,
+          ancestors:
+              _forMember(member.name.value, {...ancestors, typeName}, typeName),
+          rootNames: rootNames,
           depth: depth,
           maxDepth: maxDepth,
+          omitted: omitted,
+          aliases: aliases,
+          requiredOnly: requiredOnly || ancestors.contains(member.name.value),
         );
         if (memberSet != null && memberSet.selections.isNotEmpty) {
           selections.add(InlineFragmentNode(
             typeCondition: TypeConditionNode(
               on: NamedTypeNode(name: NameNode(value: member.name.value)),
             ),
-            selectionSet: memberSet,
+            selectionSet: aliases.apply(memberSet, member.name.value, typeName),
           ));
         }
       }
@@ -439,6 +461,31 @@ class SchemaUtilityGenerator {
     }
 
     return null;
+  }
+
+  /// The [ancestors] to select [member] of [abstractType] with. A member that
+  /// is one itself is selected again (with `requiredOnly`), or its results would
+  /// arrive without the fields its model requires, but not through
+  /// [abstractType] a second time.
+  static Set<String> _forMember(
+    String member,
+    Set<String> ancestors,
+    String abstractType,
+  ) =>
+      ancestors.contains(member)
+          ? ({...ancestors, abstractType}..remove(member))
+          : ancestors;
+
+  /// What the classes and method of a root field are called: its own name,
+  /// unless an earlier one has it (`Query.messages` before
+  /// `Subscription.messages`).
+  static String _operationName(String field, String opType, Set<String> used) {
+    if (used.add(field.pascalCase)) return field;
+    var candidate = '${field}_$opType';
+    for (var i = 2; !used.add(candidate.pascalCase); i++) {
+      candidate = '${field}_$opType$i';
+    }
+    return candidate;
   }
 
   /// The class holding a root field's result, `{Field}Data` unless an enum or

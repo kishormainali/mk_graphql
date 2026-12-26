@@ -2,13 +2,13 @@
 
 A modern, streamlined, high-performance GraphQL ecosystem for Dart & Flutter.
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](packages/mk_graphql/LICENSE)
 [![Dart](https://img.shields.io/badge/Dart-3.11+-0175C2.svg?logo=dart)](https://dart.dev)
 [![Flutter](https://img.shields.io/badge/Flutter-3.47+-02569B.svg?logo=flutter)](https://flutter.dev)
 
 `mk_graphql` provides a complete GraphQL toolchain:
 - **`mk_graphql`**: Lightweight runtime client with normalized caching, composable links (HTTP, SSE, WebSockets, Uploads, Auth), robust error handling (with field-level validation errors), refetch, and automatic pagination.
-- **`mk_graphql_generator`**: Blazing-fast `build_runner` code generator producing immutable Freezed models, typed operation requests, and convenient client extension methods with automatic partial model naming (`{Type}PartialModel`), reserved keyword mapping (`g{Keyword}`), and schema-driven type resolution.
+- **`mk_graphql_generator`**: Blazing-fast `build_runner` code generator producing immutable Freezed models, typed operation requests, and convenient client extension methods with response models scoped to each operation's selection, reserved keyword mapping (`g{Keyword}`), and schema-driven type resolution.
 - **`mk_graphql_inspector`**: In-app GraphQL traffic inspector (Alice/Chucker-style) that can be switched at runtime by feature flags.
 
 ---
@@ -42,7 +42,7 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  mk_graphql_generator: ^2.1.0
+  mk_graphql_generator: ^3.0.0
   build_runner: ^2.16.0
   freezed: ^4.0.1
   json_serializable: ^6.14.1
@@ -137,7 +137,7 @@ targets:
           # Custom path to your schema (default: auto-detected schema.graphql)
           schema_path: lib/graphql/schema.graphql
           
-          # Custom shared output directory (default: lib/shared/generated)
+          # Custom shared output directory (default: generated/ beside the schema)
           shared_dir: lib/shared/generated
           
           # Enable two-tier disk + memory generator caching for speed
@@ -146,9 +146,9 @@ targets:
           # Keep freezed's map/when methods on generated classes (default: false)
           freezed_patterns: false
 
-          # Schema-wide requests and models: all (default), none, or a list
-          # of Query/Mutation/Subscription fields
-          schema_operations: all
+          # Schema-wide classes: models (default, no requests or client
+          # methods), all, none, or a list of Query/Mutation/Subscription fields
+          schema_operations: models
           
           # How deep selections generated from the schema go (default 6).
           # Raise it for deeply nested types; dense schemas grow fast.
@@ -178,8 +178,8 @@ dart run build_runner watch --delete-conflicting-outputs
 ```
 
 This generates:
-- **Shared Models**: `lib/shared/generated/models/` containing schema models.
-- **Partial Models**: Named `${Type}PartialModel` (e.g. `CountryPartialModel`) when a query requests a specific subset of schema fields.
+- **Response Models**: One class per selection, with exactly the fields you asked for (e.g. `GetCountriesModel`, `GetCountriesCountriesModel`).
+- **Schema Models**: `{Type}Model` classes for the schema's types, in `models/models.dart` under `shared_dir`.
 - **Enums & Inputs**: Strongly typed `@JsonValue` enums (each with `value` and `fromString` for wire-value conversion) and `@freezed` input classes.
 - **Operation Requests**: `GetCountriesReq`, `GetUserReq` with serialization and parsing built-in.
 - **Client Extensions**: Strongly typed methods directly on `GraphQLClient` (e.g. `client.getCountries(...)`, `client.getUser(...)`).

@@ -15,8 +15,7 @@ A modern, full-featured Flutter application demonstrating end-to-end integration
 - 🧭 **Type-Safe Routing**: Multi-screen navigation with `auto_route` (`AnimeListRoute` -> `AnimeDetailsRoute`).
 - 📦 **Automated Code Generation**:
   - Strongly typed `@freezed` models, events, states, and variables.
-  - Operation-scoped partial models (`GetAnimePagePageMediaModel`, `GetAnimeDetailsMediaModel`).
-  - Dart reserved keyword handling (`native` -> `gNative` with `@JsonKey(name: 'native')`).
+  - Operation-scoped models (`GetAnimePagePageMediaModel`, `GetAnimeDetailsMediaModel`).
   - Direct `GraphQLClient` extension methods (`client.getAnimePage(...)`, `client.refetchGetAnimePage(...)`, `client.getAnimeDetails(...)`, `client.getGenres(...)`).
 - 📑 **Page-Based Infinite Scroll Pagination in BLoC**:
   - `GraphQLPaginator.page` initialized and managed entirely inside `AnimeListBloc`.

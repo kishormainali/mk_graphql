@@ -9,6 +9,7 @@ import 'package:dart_style/dart_style.dart';
 import '../../cache/generator_cache.dart';
 import '../../parser/graphql_parser.dart';
 import '../../parser/inline_fragment_types.dart';
+import '../../parser/introspection_types.dart';
 import '../../parser/schema_memo.dart';
 import '../../parser/schema_selection.dart';
 import '../dart_codegen.dart' as codegen;
@@ -109,6 +110,8 @@ class GeneratorOrchestrator {
     // The schema root fields to generate requests, client methods and models
     // for; null for all of them.
     Set<String>? schemaOperations,
+    // Generate models for every schema type, not just those reached.
+    bool schemaModels = false,
     // How many object levels deep a selection built from the schema goes.
     int maxSelectionDepth = 6,
     // Reuses an already-parsed document instead of parsing [content] again
@@ -132,6 +135,7 @@ class GeneratorOrchestrator {
         customScalars: customScalars,
         freezedPatterns: freezedPatterns,
         schemaOperations: schemaOperations,
+        schemaModels: schemaModels,
         maxSelectionDepth: maxSelectionDepth,
       );
       final cached = GeneratorCache.get(cacheKey);
@@ -148,6 +152,8 @@ class GeneratorOrchestrator {
       sharedDir: sharedDir,
       schemaContent: schemaContent,
       schemaOperations: schemaOperations,
+      schemaModels: schemaModels,
+      usesIntrospection: _introspection.hasMatch(content),
     );
     // Reported by the schema file only, not again by every operation file.
     final unknown = ctx.selection?.unknownFields ?? const {};
@@ -160,17 +166,24 @@ class GeneratorOrchestrator {
 
     final files = <String, String>{};
 
-    // 1-3. Schema-derived shared files → {sharedPrefix}enums|inputs|models
-    _generateSchemaSharedFiles(ctx, files,
-        packageName: packageName,
-        customScalars: customScalars,
-        freezedPatterns: freezedPatterns);
-
-    // 4. Schema utilities (Req / Vars / extension from Query & Mutation fields)
+    // 1. Schema utilities (Req / Vars / extension from Query & Mutation fields).
+    // First, as the models depend on what the selections leave out.
+    final omitted = <SchemaField>{};
+    final aliased = <SchemaField>{};
     final schemaUtilCode = _generateSchemaUtilitiesCode(ctx,
         customScalars: customScalars,
         freezedPatterns: freezedPatterns,
-        maxSelectionDepth: maxSelectionDepth);
+        maxSelectionDepth: maxSelectionDepth,
+        omitted: omitted,
+        aliased: aliased);
+
+    // 2-4. Schema-derived shared files → {sharedPrefix}enums|inputs|models
+    _generateSchemaSharedFiles(ctx, files,
+        packageName: packageName,
+        customScalars: customScalars,
+        freezedPatterns: freezedPatterns,
+        omitted: omitted,
+        aliased: aliased);
 
     // 5. Operations from feature .graphql / .gql files
     final ops = _generateOperations(ctx,
@@ -208,6 +221,8 @@ class GeneratorOrchestrator {
     String? sharedDir,
     String? schemaContent,
     Set<String>? schemaOperations,
+    required bool schemaModels,
+    required bool usesIntrospection,
   }) {
     // A file is the schema when its path matches schemaPath or its basename is 'schema'
     final fileName = p.basenameWithoutExtension(inputPath);
@@ -239,6 +254,11 @@ class GeneratorOrchestrator {
     } else if (schemaContent != null && schemaContent.isNotEmpty) {
       try {
         schemaParsed = SchemaMemo.parse(schemaContent);
+        if (usesIntrospection) {
+          final query = schemaParsed.roots[OperationType.query]!;
+          schemaParsed =
+              SchemaMemo.parse('$schemaContent\n${introspectionTypes(query)}');
+        }
       } catch (e) {
         stderr.writeln(
           'mk_graphql_generator: failed to parse schema for $inputPath '
@@ -282,9 +302,12 @@ class GeneratorOrchestrator {
           .map((s) => s.name.value),
     };
 
-    final selection = schemaParsed == null
-        ? null
-        : SchemaSelection.of(schemaParsed, schemaOperations);
+    // Schema file only: operations never use the schema-wide models, and
+    // exporting them from operation libraries would make freezed redo every
+    // operation on any schema change.
+    final selection = isSchemaFile
+        ? SchemaSelection.of(parsed, schemaOperations, allModels: schemaModels)
+        : null;
 
     // Names of the shared `{Type}Model` classes declared in the schema's
     // models.dart barrel (excludes root Query/Mutation/Subscription, which
@@ -329,6 +352,8 @@ class GeneratorOrchestrator {
     String? packageName,
     Map<String, String> customScalars = const {},
     required bool freezedPatterns,
+    required Set<SchemaField> omitted,
+    required Set<SchemaField> aliased,
   }) {
     // 1. Enums  → {sharedPrefix}enums/enums.dart
     if (ctx.isSchemaFile && ctx.parsed.enumTypes.isNotEmpty) {
@@ -374,6 +399,9 @@ class GeneratorOrchestrator {
         generatedDir: ctx.schemaGeneratedDir,
         unions: ctx.selection!.unions,
         interfaces: ctx.selection!.interfaces,
+        rootNames: ctx.selection!.rootNames,
+        omitted: omitted,
+        aliased: aliased,
         freezedPatterns: freezedPatterns,
       );
       objectFilesMap.forEach((path, code) {
@@ -391,12 +419,13 @@ class GeneratorOrchestrator {
     Map<String, String> customScalars = const {},
     required bool freezedPatterns,
     required int maxSelectionDepth,
+    required Set<SchemaField> omitted,
+    required Set<SchemaField> aliased,
   }) {
     final objectTypes =
         ctx.isSchemaFile ? ctx.selection!.objectTypes : ctx.parsed.objectTypes;
     final hasOperations = objectTypes.any((o) =>
-        const {'Query', 'Mutation', 'Subscription'}.contains(o.name.value) &&
-        o.fields.isNotEmpty);
+        ctx.parsed.roots.containsValue(o.name.value) && o.fields.isNotEmpty);
     if (!hasOperations) return '';
 
     return SchemaUtilityGenerator.generateSchemaUtilities(
@@ -408,7 +437,10 @@ class GeneratorOrchestrator {
       customScalars: customScalars,
       unionTypes: ctx.parsed.unionTypes,
       interfaceTypes: ctx.parsed.interfaceTypes,
+      roots: ctx.parsed.roots,
       maxSelectionDepth: maxSelectionDepth,
+      omitted: omitted,
+      aliased: aliased,
     );
   }
 
@@ -426,9 +458,11 @@ class GeneratorOrchestrator {
 
     // Named fragments in this file are the only sanctioned way a response
     // model is shared across operations — generated once, on first use.
+    final roots = ctx.schemaParsed?.roots ?? ParsedGraphQLDocument.defaultRoots;
     final fragmentTypes = InlineFragmentTypes(
       objectTypes: ctx.schemaObjectTypesByName,
       interfaceTypes: ctx.schemaInterfaceTypesByName,
+      roots: roots,
     );
     final fragmentsByName = <String, FragmentDefinitionNode>{
       for (final f in ctx.parsed.fragments)
@@ -447,12 +481,13 @@ class GeneratorOrchestrator {
       ..reserve([
         for (final op in operations)
           for (final suffix in ['Vars', 'Model', 'Req'])
-            '${(op.name?.value ?? 'AnonymousOperation').pascalCase}$suffix',
+            '${op.name!.value.pascalCase}$suffix',
         for (final name in fragmentsByName.keys) '${name.pascalCase}Fragment',
       ]);
 
     if (ctx.parsed.operations.isNotEmpty) {
       final extClassName = '${ctx.fileName.pascalCase}GraphQLClientExtension';
+      fileOpExtensions.write(codegen.declarationStart);
       fileOpExtensions.writeln(
           '/// Auto-generated Client Extension for operations in ${ctx.fileName}');
       fileOpExtensions.writeln('extension $extClassName on GraphQLClient {');
@@ -460,9 +495,9 @@ class GeneratorOrchestrator {
       for (final op in operations) {
         final sharedClassNames = <String, String>{};
 
-        final rawName = op.name?.value ?? 'AnonymousOperation';
+        final rawName = op.name!.value;
         final name = rawName.pascalCase;
-        final methodName = rawName.camelCase;
+        final methodName = codegen.clientMethodName(rawName);
 
         final varsClassName = '${name}Vars';
         final modelClassName = '${name}Model';
@@ -472,21 +507,13 @@ class GeneratorOrchestrator {
         final varFields = <String, FieldTypeInfo>{};
         for (final v in op.variableDefinitions) {
           final rawVarName = v.variable.name.value;
-          final typeInfo = SchemaGenerator.parseFieldType(
+          varFields[rawVarName] = SchemaGenerator.parseInputType(
             v.type,
+            v.defaultValue?.value,
             enumNames: ctx.enumNames,
             inputNames: ctx.inputNames,
             scalarNames: ctx.scalarNames,
             customScalars: customScalars,
-          );
-          final defVal = SchemaGenerator.formatDefaultValue(
-            v.defaultValue?.value,
-            dartType: typeInfo.dartType,
-          );
-          varFields[rawVarName] = FieldTypeInfo(
-            dartType: typeInfo.dartType,
-            isRequired: defVal == null && typeInfo.isRequired,
-            defaultValue: defVal,
           );
         }
         _generateFreezedClassWithTypes(
@@ -505,12 +532,7 @@ class GeneratorOrchestrator {
         // {Type}Model. The only exception is a selection that is nothing
         // but a single fragment spread (`{ ...UserFields }`), which reuses
         // the shared `{Fragment}Fragment` class instead.
-        final schemaRootTypeName = switch (op.type) {
-          OperationType.mutation => 'Mutation',
-          OperationType.subscription => 'Subscription',
-          _ => 'Query',
-        };
-        final schemaRootType = ctx.schemaObjectTypesByName[schemaRootTypeName];
+        final schemaRootType = ctx.schemaObjectTypesByName[roots[op.type]];
 
         // If an operation root field has no selection set but returns an object type,
         // auto-synthesize the selection set so neither the query nor the client extension fails.
@@ -540,6 +562,7 @@ class GeneratorOrchestrator {
                   inputNames: ctx.inputNames,
                   scalarNames: ctx.scalarNames,
                   customScalars: customScalars,
+                  rootNames: roots.values.toSet(),
                   maxDepth: maxSelectionDepth,
                 );
                 if (autoSel != null) {
@@ -612,8 +635,8 @@ class GeneratorOrchestrator {
                 ? _formatTypeStructure(schemaFieldDef.type, targetModelName)
                 : targetModelName;
 
-            rootFields[fieldName] =
-                FieldTypeInfo(dartType: dartType, isRequired: isRequired);
+            rootFields[fieldName] = _describedBy(schemaFieldDef,
+                FieldTypeInfo(dartType: dartType, isRequired: isRequired));
           } else {
             // Scalar / enum field at root level
             if (schemaFieldDef != null) {
@@ -624,9 +647,8 @@ class GeneratorOrchestrator {
                 scalarNames: ctx.scalarNames,
                 customScalars: customScalars,
               );
-              rootFields[fieldName] = hasConditionalDirective
-                  ? FieldTypeInfo(dartType: parsed.dartType, isRequired: false)
-                  : parsed;
+              rootFields[fieldName] = _describedBy(schemaFieldDef,
+                  hasConditionalDirective ? parsed.optional : parsed);
             } else {
               rootFields[fieldName] = FieldTypeInfo(
                   dartType: _inferScalarType(fieldName), isRequired: false);
@@ -666,22 +688,6 @@ class GeneratorOrchestrator {
         );
 
         // 5e. Client extension methods
-        final opArgs = <String, FieldTypeInfo>{};
-        for (final v in op.variableDefinitions) {
-          final typeInfo = SchemaGenerator.parseFieldType(v.type,
-              enumNames: ctx.enumNames,
-              inputNames: ctx.inputNames,
-              scalarNames: ctx.scalarNames,
-              customScalars: customScalars);
-          opArgs[v.variable.name.value] = FieldTypeInfo(
-            dartType: typeInfo.dartType,
-            isRequired: typeInfo.isRequired,
-            defaultValue: SchemaGenerator.formatDefaultValue(
-              v.defaultValue?.value,
-              dartType: typeInfo.dartType,
-            ),
-          );
-        }
         final emitMethods = op.type == OperationType.subscription
             ? codegen.emitSubscriptionMethod
             : codegen.emitOperationMethodTriple;
@@ -690,7 +696,7 @@ class GeneratorOrchestrator {
           modelClassName: modelClassName,
           reqClassName: reqClassName,
           varsClassName: varsClassName,
-          args: opArgs,
+          args: varFields,
         ));
       }
 
@@ -720,7 +726,9 @@ class GeneratorOrchestrator {
     final classes = schemaUtilCode + ops.classesText;
     // What this library's own code refers to — decides which imports (not
     // exports, which stay unconditional for convenience) are needed.
-    final usage = classes + ops.fileOpExtensionsText;
+    // Descriptions may mention any type.
+    final usage = (classes + ops.fileOpExtensionsText)
+        .replaceAll(RegExp(r'^\s*///.*$', multiLine: true), '');
 
     final targetGeneratedDir = ctx.isSchemaFile
         ? ctx.resolvedSharedDir
@@ -757,7 +765,7 @@ class GeneratorOrchestrator {
 
     final buffer = StringBuffer();
     buffer.writeln('// GENERATED CODE - DO NOT MODIFY BY HAND');
-    buffer.writeln('// ignore_for_file: type=lint');
+    buffer.writeln(codegen.ignoresFor(classes));
 
     // Enum and input names win over same-named exports of mk_graphql (a
     // schema may well declare `Link` or `Response`); hiding one it doesn't
@@ -782,8 +790,8 @@ class GeneratorOrchestrator {
 
     for (final (category, names, declared) in categories) {
       if (!declared) continue;
-      // Operation classes never use the schema-wide models, and one may share
-      // a name with an operation's own class.
+      // Operations written in the schema file never use the schema-wide
+      // models either, and one may share a name with an operation's own class.
       final referring = category == 'models' ? schemaUtilCode : usage;
       if (_referencesAny(referring, names)) {
         buffer.writeln("import '${shared(category)}';");
@@ -798,6 +806,9 @@ class GeneratorOrchestrator {
       buffer.writeln();
       buffer.write(schemaUtilCode);
       buffer.write(ops.classesText);
+      if (classes.contains('toJson: _upload')) {
+        buffer.writeln(codegen.uploadConverter);
+      }
     }
 
     if (ops.fileOpExtensionsText.isNotEmpty) {
@@ -819,90 +830,90 @@ class GeneratorOrchestrator {
     'GraphQLClient',
     'GraphQLRequest',
     'RetryOptions',
+    SchemaGenerator.uploadType,
   };
 
-  /// Caps how many isolates [_formatGeneratedFiles] spawns — profiling
-  /// found the actual parallel work available is usually dominated by just
-  /// one or two large files (a root barrel bundling every schema utility
-  /// and client extension method), so beyond ~4 workers there's nothing
-  /// left to parallelize and more isolates only adds spawn/message-passing
-  /// overhead. Also caps at the machine's own core count, so this never
-  /// oversubscribes a small or already-busy machine.
+  /// Caps how many isolates [_formatGeneratedFiles] spawns: beyond this, the
+  /// largest single declaration (a client extension) decides how long it
+  /// takes, and more isolates only add overhead.
   static const _maxFormatWorkers = 4;
 
-  /// Runs every generated file body through `DartFormatter`, falling back
-  /// to the unformatted source for any single file that fails to format
-  /// (never letting one bad file abort the whole bundle).
-  ///
-  /// `DartFormatter.format` re-parses and pretty-prints each file — cheap
-  /// per call, but profiling a medium schema found it dominates total
-  /// generation time (a root barrel bundling every schema utility and
-  /// client extension method into one file is disproportionately
-  /// expensive to format). Since each call is a pure, independent,
-  /// CPU-bound function with no shared state, this fans the work out
-  /// across a small pool of isolates instead of running every file
-  /// sequentially on one core — measured ~40% faster wall-clock on a
-  /// representative schema. Files are bin-packed onto workers by content
-  /// length (longest-processing-time-first), the best available proxy for
-  /// format cost, so the large dominant files each land on their own
-  /// worker instead of being split evenly by count.
+  /// Below this many characters, spawning isolates costs more than it saves.
+  static const _minParallelFormatLength = 4000;
+
+  /// Runs every generated library through `DartFormatter`, which takes most of
+  /// the generator's time. Libraries are cut at [codegen.declarationStart]
+  /// and the pieces — formatted alike alone or together — shared out over a
+  /// few isolates by length, the best available proxy for their cost.
   static Future<Map<String, String>> _formatGeneratedFiles(
     Map<String, String> files,
   ) async {
-    // Not worth spawning isolates for a single file, or on a single-core
-    // machine (spawn overhead with no other core to actually run on).
-    if (files.length <= 1 || Platform.numberOfProcessors <= 1) {
-      return _formatFilesOnThisIsolate(files.entries);
-    }
+    final pieces = [
+      for (final code in files.values) ...code.split(codegen.declarationStart),
+    ];
+    final length = pieces.fold(0, (sum, piece) => sum + piece.length);
+    final workers = length < _minParallelFormatLength
+        ? 1
+        : _maxFormatWorkers
+            .clamp(1, Platform.numberOfProcessors)
+            .clamp(1, pieces.length);
 
-    final entries = files.entries.toList()
-      ..sort((a, b) => b.value.length.compareTo(a.value.length));
-
-    final workerCount = _maxFormatWorkers
-        .clamp(1, Platform.numberOfProcessors)
-        .clamp(1, entries.length);
-    final buckets = List.generate(
-        workerCount, (_) => <MapEntry<String, String>>[],
-        growable: false);
-    final bucketCost = List.filled(workerCount, 0);
-    for (final entry in entries) {
-      var lightest = 0;
-      for (var i = 1; i < workerCount; i++) {
-        if (bucketCost[i] < bucketCost[lightest]) lightest = i;
+    final List<String> formatted;
+    if (workers == 1) {
+      formatted = _formatPieces(pieces);
+    } else {
+      final byLength = List.generate(pieces.length, (i) => i)
+        ..sort((a, b) => pieces[b].length.compareTo(pieces[a].length));
+      final shares = List.generate(workers, (_) => <int>[]);
+      final costs = List.filled(workers, 0);
+      for (final i in byLength) {
+        var lightest = 0;
+        for (var w = 1; w < workers; w++) {
+          if (costs[w] < costs[lightest]) lightest = w;
+        }
+        shares[lightest].add(i);
+        costs[lightest] += pieces[i].length;
       }
-      buckets[lightest].add(entry);
-      bucketCost[lightest] += entry.value.length;
+      formatted = List.filled(pieces.length, '');
+      await Future.wait([
+        for (final share in shares)
+          _formatInIsolate([for (final i in share) pieces[i]]).then((results) {
+            for (var n = 0; n < share.length; n++) {
+              formatted[share[n]] = results[n];
+            }
+          }),
+      ]);
     }
 
-    final results = await Future.wait([
-      for (final bucket in buckets)
-        if (bucket.isNotEmpty)
-          Isolate.run(() => _formatFilesOnThisIsolate(bucket)),
-    ]);
-
-    final formattedFiles = <String, String>{};
-    for (final result in results) {
-      formattedFiles.addAll(result);
-    }
-    return formattedFiles;
+    var next = 0;
+    return {
+      for (final MapEntry(key: path, value: code) in files.entries)
+        path: formatted
+            .sublist(next, next += code.split(codegen.declarationStart).length)
+            .join('\n'),
+    };
   }
 
-  /// The actual formatting work — run either directly (small/single-core
-  /// case) or once per isolate in [_formatGeneratedFiles]'s worker pool.
-  static Map<String, String> _formatFilesOnThisIsolate(
-    Iterable<MapEntry<String, String>> files,
-  ) {
-    final formattedFiles = <String, String>{};
+  // Its own function so that the isolate is sent [pieces] and nothing else.
+  static Future<List<String>> _formatInIsolate(List<String> pieces) =>
+      Isolate.run(() => _formatPieces(pieces));
+
+  /// [pieces], formatted; one that can't be is left as it is rather than
+  /// failing the build.
+  static List<String> _formatPieces(List<String> pieces) {
     final formatter =
         DartFormatter(languageVersion: DartFormatter.latestLanguageVersion);
-    for (final entry in files) {
-      try {
-        formattedFiles[entry.key] = formatter.format(entry.value);
-      } catch (_) {
-        formattedFiles[entry.key] = entry.value;
-      }
+    return [
+      for (final piece in pieces) _tryFormat(formatter, piece),
+    ];
+  }
+
+  static String _tryFormat(DartFormatter formatter, String code) {
+    try {
+      return formatter.format(code);
+    } catch (_) {
+      return code;
     }
-    return formattedFiles;
   }
 
   /// The configured [schemaPath] names the schema; without one, any file
@@ -931,13 +942,13 @@ class GeneratorOrchestrator {
     List<String> implementsTypes = const [],
     required bool freezedPatterns,
   }) {
-    buffer.writeln(codegen.emitSpec(codegen.freezedDataClass(
+    buffer.writeln(codegen.emitDataClass(
       freezedPatterns: freezedPatterns,
       className: className,
       fields: fields,
       includeIfNull: includeIfNull,
       implementsTypes: implementsTypes,
-    )));
+    ));
   }
 
   static void _generateFreezedRequest({
@@ -950,7 +961,7 @@ class GeneratorOrchestrator {
     required StringBuffer buffer,
     required bool freezedPatterns,
   }) {
-    buffer.writeln(codegen.emitSpec(codegen.freezedRequestClass(
+    buffer.writeln(codegen.emitDeclaration(codegen.freezedRequestClass(
       freezedPatterns: freezedPatterns,
       reqClassName: reqClassName,
       varsClassName: varsClassName,
@@ -1223,10 +1234,24 @@ class GeneratorOrchestrator {
     String? fixedName,
     required bool freezedPatterns,
   }) {
+    Set<String> possible(String typeName) =>
+        _abstractMembers(
+          typeName,
+          unionTypesByName: unionTypesByName,
+          interfaceTypesByName: interfaceTypesByName,
+          schemaObjectTypesByName: schemaObjectTypesByName,
+        ) ??
+        {typeName};
+
     final soleSpread = _asSoleFragmentSpread(selectionSet);
     if (soleSpread != null) {
       final fragmentDef = fragmentsByName[soleSpread.name.value];
-      if (fragmentDef != null) {
+      // A fragment on only some of the types that may come back can't stand
+      // for the whole selection.
+      if (fragmentDef != null &&
+          (schemaTypeName == null ||
+              possible(fragmentDef.typeCondition.on.name.value)
+                  .containsAll(possible(schemaTypeName)))) {
         return _getOrGenerateFragmentModel(
           freezedPatterns: freezedPatterns,
           fragmentDef: fragmentDef,
@@ -1261,11 +1286,12 @@ class GeneratorOrchestrator {
     if (abstractMembers != null &&
         (unionTypesByName.containsKey(schemaTypeName) ||
             _hasTypeConditionedSelections(
-                selectionSet, fragmentsByName, abstractMembers))) {
+                selectionSet, fragmentsByName, abstractMembers, possible))) {
       _generateAbstractSelectionModel(
         freezedPatterns: freezedPatterns,
         abstractName: schemaTypeName!,
         memberNames: abstractMembers,
+        possible: possible,
         className: className,
         baseName: baseName,
         suffix: suffix,
@@ -1332,8 +1358,8 @@ class GeneratorOrchestrator {
         final dartType = childSchemaFieldDef != null
             ? _formatTypeStructure(childSchemaFieldDef.type, childModel)
             : childModel;
-        fields[childName] =
-            FieldTypeInfo(dartType: dartType, isRequired: isRequired);
+        fields[childName] = _describedBy(childSchemaFieldDef,
+            FieldTypeInfo(dartType: dartType, isRequired: isRequired));
       } else if (childSchemaFieldDef != null) {
         final parsed = SchemaGenerator.parseFieldType(
           childSchemaFieldDef.type,
@@ -1342,9 +1368,8 @@ class GeneratorOrchestrator {
           scalarNames: scalarNames,
           customScalars: customScalars,
         );
-        fields[childName] = hasConditionalDirective
-            ? FieldTypeInfo(dartType: parsed.dartType, isRequired: false)
-            : parsed;
+        fields[childName] = _describedBy(childSchemaFieldDef,
+            hasConditionalDirective ? parsed.optional : parsed);
       } else {
         fields[childName] = FieldTypeInfo(
             dartType: _inferScalarType(childName), isRequired: false);
@@ -1380,27 +1405,30 @@ class GeneratorOrchestrator {
     };
   }
 
-  /// True if [selectionSet] narrows to a concrete member via an inline
-  /// fragment or fragment spread (`... on Member`).
+  /// True if [selectionSet] narrows to some of [memberNames] via an inline
+  /// fragment or fragment spread (`... on Member`, or on another interface).
   static bool _hasTypeConditionedSelections(
     SelectionSetNode selectionSet,
     Map<String, FragmentDefinitionNode> fragmentsByName,
     Set<String> memberNames,
+    Set<String> Function(String typeName) possible,
   ) {
+    bool narrows(String on) =>
+        memberNames.contains(on) || !possible(on).containsAll(memberNames);
     for (final sel in selectionSet.selections) {
       if (sel is InlineFragmentNode) {
         final on = sel.typeCondition?.on.name.value;
-        if ((on != null && memberNames.contains(on)) ||
+        if ((on != null && narrows(on)) ||
             _hasTypeConditionedSelections(
-                sel.selectionSet, fragmentsByName, memberNames)) {
+                sel.selectionSet, fragmentsByName, memberNames, possible)) {
           return true;
         }
       } else if (sel is FragmentSpreadNode) {
         final f = fragmentsByName[sel.name.value];
         if (f != null &&
-            (memberNames.contains(f.typeCondition.on.name.value) ||
+            (narrows(f.typeCondition.on.name.value) ||
                 _hasTypeConditionedSelections(
-                    f.selectionSet, fragmentsByName, memberNames))) {
+                    f.selectionSet, fragmentsByName, memberNames, possible))) {
           return true;
         }
       }
@@ -1418,6 +1446,8 @@ class GeneratorOrchestrator {
   static void _generateAbstractSelectionModel({
     required String abstractName,
     required Set<String> memberNames,
+    // The object types a type (abstract or not) stands for.
+    required Set<String> Function(String typeName) possible,
     required String className,
     required String baseName,
     required String suffix,
@@ -1438,19 +1468,34 @@ class GeneratorOrchestrator {
     required _ClassNames classNames,
     required bool freezedPatterns,
   }) {
+    final isInterface = interfaceTypesByName.containsKey(abstractName);
     final common = <SelectionNode>[];
     final byMember = <String, List<SelectionNode>>{};
 
-    void visit(SelectionSetNode selSet, String? onType,
+    // [types] are the members [selSet] applies to; null for all of them.
+    void visit(SelectionSetNode selSet, Set<String>? types,
         List<DirectiveNode> inherited) {
+      Set<String>? narrowed(String? on) {
+        if (on == null || on == abstractName) return types;
+        final onTypes = possible(on);
+        // A union has no fields to look the selected ones up in; its members
+        // do.
+        if (isInterface &&
+            !memberNames.contains(on) &&
+            onTypes.containsAll(memberNames)) {
+          return types;
+        }
+        return (types ?? memberNames).intersection(onTypes);
+      }
+
       for (final sel in selSet.selections) {
         if (sel is InlineFragmentNode) {
-          visit(sel.selectionSet, sel.typeCondition?.on.name.value ?? onType,
+          visit(sel.selectionSet, narrowed(sel.typeCondition?.on.name.value),
               [...inherited, ..._conditionsIn(sel.directives)]);
         } else if (sel is FragmentSpreadNode) {
           final f = fragmentsByName[sel.name.value];
           if (f != null) {
-            visit(f.selectionSet, f.typeCondition.on.name.value,
+            visit(f.selectionSet, narrowed(f.typeCondition.on.name.value),
                 [...inherited, ..._conditionsIn(sel.directives)]);
           }
         } else {
@@ -1462,10 +1507,12 @@ class GeneratorOrchestrator {
                   directives: inherited,
                   selectionSet: SelectionSetNode(selections: [sel]),
                 );
-          if (onType == null || onType == abstractName) {
+          if (types == null) {
             common.add(kept);
-          } else if (memberNames.contains(onType)) {
-            byMember.putIfAbsent(onType, () => []).add(kept);
+          } else {
+            for (final member in types) {
+              byMember.putIfAbsent(member, () => []).add(kept);
+            }
           }
         }
       }
@@ -1473,7 +1520,6 @@ class GeneratorOrchestrator {
 
     visit(selectionSet, null, const []);
 
-    final isInterface = interfaceTypesByName.containsKey(abstractName);
     String resolve(String base, SelectionSetNode sel, String? type) =>
         _resolveSelectionModel(
           freezedPatterns: freezedPatterns,
@@ -1516,7 +1562,7 @@ class GeneratorOrchestrator {
       );
     }
 
-    buffer.writeln(codegen.emitSpec(codegen.sealedUnion(
+    buffer.writeln(codegen.emitDeclaration(codegen.sealedUnion(
       className: className,
       members: members,
       fallback: fallback,
@@ -1607,6 +1653,15 @@ class GeneratorOrchestrator {
     final pattern = '\\b(?:${nonEmpty.map(RegExp.escape).join('|')})\\b';
     return RegExp(pattern).hasMatch(code);
   }
+
+  static final _introspection = RegExp(r'\b__(?:schema|type)\b');
+
+  /// [info] documented as [definition] is in the schema, if known.
+  static FieldTypeInfo _describedBy(
+          FieldDefinitionNode? definition, FieldTypeInfo info) =>
+      definition == null
+          ? info
+          : info.describedBy(definition.description, definition.directives);
 
   /// Name-based scalar type heuristic — used only when schema is unavailable.
   static String _inferScalarType(String fieldName) {

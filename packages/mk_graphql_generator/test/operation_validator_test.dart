@@ -46,6 +46,13 @@ void main() {
       );
     });
 
+    test('fragments on introspection types are allowed', () {
+      expect(
+          _validate('query Q { __type(name: "User") { ...T } } '
+              'fragment T on __Type { name fields { name } }'),
+          isEmpty);
+    });
+
     test('__typename, __schema and __type are always allowed', () {
       expect(_validate('query Q { __typename __schema { types { name } } }'),
           isEmpty);

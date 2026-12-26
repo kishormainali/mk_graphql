@@ -37,6 +37,7 @@ Future<Set<String>> _written(
     schemaPath: schemaPath,
     sharedDir: builder.config.sharedDir,
     schemaOperations: builder.config.schemaOperations,
+    schemaModels: builder.config.schemaModels,
     schemaContent: input == schemaPath ? null : _schema,
     useCache: false,
   );
@@ -79,6 +80,7 @@ void main() {
       'a schema directly in lib': {'schema_path': 'lib/schema.graphql'},
       'a .gql schema': {'schema_path': 'lib/graphql/schema.gql'},
       'no schema operations': {...configured, 'schema_operations': 'none'},
+      'all schema operations': {...configured, 'schema_operations': 'all'},
       'one schema operation': {
         ...configured,
         'schema_operations': ['user'],

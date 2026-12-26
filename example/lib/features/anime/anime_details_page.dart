@@ -4,6 +4,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../di/injection.dart';
 import '../../graphql/generated/anime.gql.dart';
+import '../shared/load_problem.dart';
+import 'anime_links.dart';
 import 'bloc/anime_details_cubit.dart';
 
 @RoutePage()
@@ -29,6 +31,7 @@ class _AnimeDetailsView extends StatelessWidget {
     return text
         .replaceAll(RegExp(r'<br\s*/?>'), '\n')
         .replaceAll(RegExp(r'<[^>]*>'), '')
+        .replaceAll(RegExp(r'\n\s*\n'), '\n\n')
         .trim();
   }
 
@@ -45,35 +48,21 @@ class _AnimeDetailsView extends StatelessWidget {
             loading: () => const Center(
               child: CircularProgressIndicator(color: Color(0xFF38BDF8)),
             ),
-            failure: (error) => Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24.0),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(
-                      Icons.error_outline,
-                      color: Colors.redAccent,
-                      size: 56,
+            failure: (problem) => SafeArea(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const BackButton(),
+                  Expanded(
+                    child: LoadFailed(
+                      problem: problem,
+                      onRetry: () => context.read<AnimeDetailsCubit>().load(id),
                     ),
-                    const SizedBox(height: 16),
-                    Text(
-                      'Failed to load anime details:\n$error',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white70),
-                    ),
-                    const SizedBox(height: 16),
-                    ElevatedButton.icon(
-                      onPressed: () =>
-                          context.read<AnimeDetailsCubit>().load(id),
-                      icon: const Icon(Icons.refresh),
-                      label: const Text('Try Again'),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
-            success: (media) {
+            success: (media, problem) {
               final bannerUrl = media.bannerImage;
               final coverUrl =
                   media.coverImage?.extraLarge ?? media.coverImage?.large;
@@ -106,7 +95,7 @@ class _AnimeDetailsView extends StatelessWidget {
                                     Container(color: const Color(0xFF1E293B)),
                               )
                             else if (coverUrl != null)
-                              Image.network(coverUrl, fit: BoxFit.cover),
+                              CoverImage(coverUrl),
                             // Gradient overlays
                             Positioned.fill(
                               child: DecoratedBox(
@@ -128,6 +117,15 @@ class _AnimeDetailsView extends StatelessWidget {
                         ),
                       ),
                     ),
+
+                    if (problem != null)
+                      SliverToBoxAdapter(
+                        child: SavedCopyNote(
+                          problem: problem,
+                          onRetry: () =>
+                              context.read<AnimeDetailsCubit>().refetch(id),
+                        ),
+                      ),
 
                     // Main Details Content
                     SliverToBoxAdapter(
@@ -161,10 +159,7 @@ class _AnimeDetailsView extends StatelessWidget {
                                           ),
                                         ],
                                       ),
-                                      child: Image.network(
-                                        coverUrl,
-                                        fit: BoxFit.cover,
-                                      ),
+                                      child: CoverImage(coverUrl),
                                     ),
                                   ),
                                 const SizedBox(width: 16),
@@ -338,6 +333,8 @@ class _AnimeDetailsView extends StatelessWidget {
                                 height: 1.6,
                               ),
                             ),
+                            const SizedBox(height: 20),
+                            AnimeLinks(media: media),
                             const SizedBox(height: 40),
                           ],
                         ),

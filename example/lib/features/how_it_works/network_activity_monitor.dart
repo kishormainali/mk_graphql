@@ -3,7 +3,7 @@ import 'package:injectable/injectable.dart';
 
 /// One entry in [NetworkActivityMonitor.log] — a single HTTP call that
 /// actually left the device, independent of how many [GraphQLClient] calls
-/// asked for it. Used by the optimizations demo to make request
+/// asked for it. Used by the "How it works" page to make request
 /// deduplication and retry-with-backoff visible: e.g. firing 5 concurrent
 /// identical queries should still only ever produce one [sent]/[succeeded]
 /// pair here.

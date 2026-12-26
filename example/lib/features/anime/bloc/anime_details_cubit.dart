@@ -3,6 +3,7 @@ import 'package:injectable/injectable.dart';
 import 'package:mk_graphql/mk_graphql.dart';
 import 'package:example/graphql/generated/anime.gql.dart';
 
+import '../../shared/load_problem.dart';
 import 'anime_details_state.dart';
 
 export 'anime_details_state.dart';
@@ -13,33 +14,37 @@ class AnimeDetailsCubit extends Cubit<AnimeDetailsState> {
 
   AnimeDetailsCubit(this._client) : super(const AnimeDetailsState.initial());
 
-  Future<void> load(int id) async {
+  /// Shows the saved copy at once if there is one, then brings it up to date.
+  Future<void> load(int id) {
     emit(const AnimeDetailsState.loading());
-    try {
-      final data = await _client.getAnimeDetails(id: id);
-      final media = data.media;
-      if (media == null) {
-        emit(const AnimeDetailsState.failure('Anime details not found.'));
-      } else {
-        emit(AnimeDetailsState.success(media));
-      }
-    } catch (e) {
-      emit(AnimeDetailsState.failure(e.toString()));
-    }
+    return _fetch(id, FetchPolicy.cacheFirst);
   }
 
-  Future<void> refetch(int id) async {
-    emit(const AnimeDetailsState.loading());
-    try {
-      final data = await _client.refetchGetAnimeDetails(id: id);
-      final media = data.media;
+  /// Keeps what is on screen until the new details are here.
+  Future<void> refetch(int id) => _fetch(id, FetchPolicy.networkOnly);
+
+  /// `client.request` reports a stale read twice: the cached data, then the
+  /// network's answer or the reason there is none.
+  Future<void> _fetch(int id, FetchPolicy policy) async {
+    final request = GetAnimeDetailsReq(
+      variables: GetAnimeDetailsVars(id: id),
+      fetchPolicy: policy,
+    );
+    await for (final response in _client.request(request)) {
+      if (isClosed) return;
+      final media = response.data?.media;
       if (media != null) {
         emit(AnimeDetailsState.success(media));
-      } else {
-        emit(const AnimeDetailsState.failure('Anime details not found.'));
+        continue;
       }
-    } catch (e) {
-      emit(AnimeDetailsState.failure(e.toString()));
+      final problem = problemText(response.linkException);
+      emit(
+        state.maybeWhen(
+          success: (shown, _) =>
+              AnimeDetailsState.success(shown, problem: problem),
+          orElse: () => AnimeDetailsState.failure(problem),
+        ),
+      );
     }
   }
 }

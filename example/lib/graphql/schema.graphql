@@ -13,6 +13,8 @@ type Page {
     type: MediaType
     sort: [MediaSort]
     genre: String
+    genre_not_in: [String]
+    isAdult: Boolean
   ): [Media]
 }
 
@@ -26,6 +28,7 @@ type PageInfo {
 
 type Media {
   id: Int!
+  type: MediaType
   title: MediaTitle
   coverImage: MediaCoverImage
   bannerImage: String
@@ -40,6 +43,57 @@ type Media {
   seasonYear: Int
   popularity: Int
   favourites: Int
+  isAdult: Boolean
+  relations: MediaConnection
+  characters(sort: [CharacterSort], page: Int, perPage: Int): CharacterConnection
+  recommendations(
+    sort: [RecommendationSort]
+    page: Int
+    perPage: Int
+  ): RecommendationConnection
+}
+
+type MediaConnection {
+  edges: [MediaEdge]
+}
+
+type MediaEdge {
+  id: Int
+  relationType: MediaRelation
+  node: Media
+}
+
+type CharacterConnection {
+  edges: [CharacterEdge]
+}
+
+type CharacterEdge {
+  id: Int
+  role: CharacterRole
+  node: Character
+}
+
+type Character {
+  id: Int!
+  name: CharacterName
+  image: CharacterImage
+}
+
+type CharacterName {
+  full: String
+}
+
+type CharacterImage {
+  large: String
+}
+
+type RecommendationConnection {
+  nodes: [Recommendation]
+}
+
+type Recommendation {
+  id: Int!
+  mediaRecommendation: Media
 }
 
 type MediaTitle {
@@ -122,4 +176,37 @@ enum MediaSeason {
   SPRING
   SUMMER
   FALL
+}
+
+enum MediaRelation {
+  ADAPTATION
+  PREQUEL
+  SEQUEL
+  PARENT
+  SIDE_STORY
+  CHARACTER
+  SUMMARY
+  ALTERNATIVE
+  SPIN_OFF
+  OTHER
+  SOURCE
+  COMPILATION
+  CONTAINS
+  SAME_UNIVERSE
+}
+
+enum CharacterRole {
+  MAIN
+  SUPPORTING
+  BACKGROUND
+}
+
+enum CharacterSort {
+  ROLE
+  RELEVANCE
+  FAVOURITES_DESC
+}
+
+enum RecommendationSort {
+  RATING_DESC
 }

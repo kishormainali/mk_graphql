@@ -1,3 +1,5 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:hive_ce_flutter/hive_ce_flutter.dart';
 import 'package:mk_graphql/mk_graphql.dart';
@@ -63,6 +65,10 @@ class _AniListAppState extends State<AniListApp> with WidgetsBindingObserver {
     return MaterialApp.router(
       title: 'AniList mk_graphql Demo',
       debugShowCheckedModeBanner: false,
+      // Lets a mouse drag the horizontal rows and pull to refresh.
+      scrollBehavior: const MaterialScrollBehavior().copyWith(
+        dragDevices: PointerDeviceKind.values.toSet(),
+      ),
       theme: ThemeData(
         useMaterial3: true,
         brightness: Brightness.dark,

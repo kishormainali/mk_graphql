@@ -175,7 +175,7 @@ class CountriesListView extends StatefulWidget {
 }
 
 class _CountriesListViewState extends State<CountriesListView> {
-  late final GraphQLPaginator<GetCountriesModel, GetCountriesVars, CountryPartialModel> _paginator;
+  late final GraphQLPaginator<GetCountriesModel, GetCountriesVars, GetCountriesCountriesModel> _paginator;
   final _scrollController = ScrollController();
 
   @override
@@ -211,7 +211,7 @@ class _CountriesListViewState extends State<CountriesListView> {
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<PaginationState<CountryPartialModel>>(
+    return StreamBuilder<PaginationState<GetCountriesCountriesModel>>(
       stream: _paginator.stream,
       initialData: _paginator.state,
       builder: (context, snapshot) {
@@ -260,11 +260,11 @@ The recommended pattern for `flutter_bloc` is connecting the paginator's stream 
 
 ```dart
 class AnimeListBloc extends Bloc<AnimeListEvent, AnimeListState> {
-  final GraphQLPaginator<GetAnimePageModel, GetAnimePageVars, MediaPartialModel> _paginator;
+  final GraphQLPaginator<GetAnimePageModel, GetAnimePageVars, GetAnimePagePageMediaModel> _paginator;
 
   AnimeListBloc(this._paginator) : super(const AnimeListState()) {
     on<AnimeListStarted>((event, emit) async {
-      await emit.forEach<PaginationState<MediaPartialModel>>(
+      await emit.forEach<PaginationState<GetAnimePagePageMediaModel>>(
         _paginator.stream,
         onData: (pState) => state.copyWith(
           items: pState.items,

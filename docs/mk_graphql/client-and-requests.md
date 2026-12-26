@@ -243,7 +243,7 @@ try {
 
 ## Global Token-Revocation Listeners
 
-Independent of any single client instance, you can react to a revoked token anywhere in the app (fires when a refresh fails, no refresh token is stored, or the server's failure classifies as a revoke — not on a successful refresh). See [Authentication & Token Storage](authentication.md) for how this differs from `TokenStorage.i.setTokenListener`:
+Independent of any single client instance, you can react to a revoked token anywhere in the app (fires when a refresh fails, no refresh token is stored, or the server's failure classifies as a revoke — not on a successful refresh, nor when the server could not be reached). See [Authentication & Token Storage](authentication.md) for how this differs from `TokenStorage.i.setTokenListener`:
 
 ```dart
 GraphQLClient.registerRevokeTokenListener(() {

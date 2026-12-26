@@ -660,6 +660,9 @@ class WebSocketLink extends Link implements ConnectionStatusSource {
     } on RevokeTokenException catch (e) {
       _failAll(e);
       return;
+    } catch (_) {
+      // A transient failure resolving the payload: use the open socket as it
+      // is. If it turns out to be dead, the reconnect sends the subscription.
     }
     _sendSubscribeMessage(id, req);
   }

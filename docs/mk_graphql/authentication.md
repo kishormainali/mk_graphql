@@ -108,6 +108,7 @@ await TokenStorage.i.clearToken();
    - every `GraphQLClient.registerRevokeTokenListener` listener fires
 
    The real cause still reaches the caller as a thrown exception — see [Errors](client-and-requests.md#errors--validation).
+5. If the refresh gets **no answer from the server** — the device is offline, the request times out, the TLS certificate is rejected (a captive portal), or the server is down (HTTP 502, 503 or 504) — the session is **kept**. The failed requests throw that `NetworkException`, `TimeoutException`, `CertificateException` or `AppServerException`, and the next request tries to refresh again. This covers requests made through `refreshClient` and any `DioException`; if your `refreshCallback` uses another HTTP client, throw a `NetworkException` yourself when it cannot reach the server. HTTP 500 still revokes, as many servers answer it to an invalid refresh token.
 
 By default step 2 waits for `refreshCallback` indefinitely. If your refresh endpoint can hang, pass `GraphQLClient(refreshTimeout: const Duration(seconds: 10))` (or whatever fits your API) to treat a refresh that takes too long as a failed one — same outcome as it throwing, the session is revoked — instead of blocking every request queued behind it forever.
 
@@ -116,7 +117,7 @@ By default step 2 waits for `refreshCallback` indefinitely. If your refresh endp
 | Listener | Fires on | Not on |
 |---|---|---|
 | `TokenStorage.i.setTokenListener` | login (`saveToken`), logout/revoke (`clearToken`) | refresh |
-| `GraphQLClient.registerRevokeTokenListener` | revoke only (refresh failed, no refresh token, `AuthFailure.revoke`) | login, refresh, a manual `clearToken()` |
+| `GraphQLClient.registerRevokeTokenListener` | revoke only (refresh failed, no refresh token, `AuthFailure.revoke`) | login, refresh, a refresh without an answer (offline), a manual `clearToken()` |
 
 Use `setTokenListener` for "the auth state changed" and `registerRevokeTokenListener` for "the server ended my session". On an explicit logout call `clearToken()`; add `AuthLink.notifyRevokeToken()` if your app also relies on the revoke listeners for that path.
 

@@ -49,8 +49,10 @@ import '../security/ssl_pinning.dart';
 /// the failed requests. If the refresh fails (or no refresh token is stored)
 /// the session is revoked: [TokenStorage.clearToken] runs (notifying
 /// listeners with `null`), `onRevokeToken` is called, and every listener
-/// added with [registerRevokeTokenListener] fires. Log in with
-/// [TokenStorage.saveToken]; see also [isAuthenticated].
+/// added with [registerRevokeTokenListener] fires. A refresh that gets no
+/// answer from the server (offline, a timeout) keeps the session; the requests
+/// fail with that error. Log in with [TokenStorage.saveToken]; see also
+/// [isAuthenticated].
 class GraphQLClient {
   final Link _pipeline;
   final ConnectionStatusSource? _connectionStatusSource;
@@ -239,7 +241,8 @@ class GraphQLClient {
 
     /// The single source of truth for token refresh: performs the refresh
     /// using the currently stored refresh token and returns the new
-    /// [TokenPair] to persist (or `null`/throws to revoke). The client
+    /// [TokenPair] to persist (or `null`/throws to revoke; see
+    /// [RefreshCallback] for being offline). The client
     /// manages [TokenStorage.i] and the `Authorization` header on its own —
     /// no app-side storage or header plumbing needed. Skipped (no refresh
     /// attempted, straight to revoke) when there's no stored refresh token

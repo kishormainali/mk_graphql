@@ -119,7 +119,7 @@ try {
 }
 ```
 
-See [Client, Requests & Responses](client-and-requests.md#errors) for all exception types.
+See [Client, Requests & Responses](client-and-requests.md#errors--validation) for all exception types.
 
 ---
 

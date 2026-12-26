@@ -1,3 +1,8 @@
+## 1.7.2
+
+- **Fix**: a token refresh that gets no answer from the server no longer logs the user out. Being offline, a timeout, a rejected TLS certificate (a captive portal) or a server that is down (HTTP 502, 503 or 504) used to revoke the session like a rejected refresh token. The session is now kept, the failed requests throw the `NetworkException`, `TimeoutException`, `CertificateException` or `AppServerException`, and the next request refreshes again. `null`, any other error and a `refreshTimeout` that runs out still revoke. A `refreshCallback` that uses an HTTP client other than Dio should throw `NetworkException` when it cannot reach the server.
+- **Fix**: a new WebSocket subscription no longer waits forever when the token cannot be refreshed while the socket is open; it is sent on the open socket.
+
 ## 1.7.1
 
 - **Dependencies**: raised the minimum `hive_ce` to 2.25.0 and `token_storage` to 1.2.2; no API changes.

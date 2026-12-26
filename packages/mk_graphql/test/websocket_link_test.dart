@@ -292,6 +292,49 @@ void main() {
       // A once on the old socket, then A and B (each exactly once) on the new.
       expect(subscribes, [0, 1, 1]);
     });
+
+    test('a subscribe uses the open socket when the token cannot be checked, '
+        'for example while offline', () async {
+      final subscribes = <String>[];
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      url = 'ws://${server.address.host}:${server.port}';
+      server.listen((request) async {
+        final socket = await WebSocketTransformer.upgrade(request);
+        socket.listen((raw) {
+          final m = jsonDecode(raw as String) as Map<String, dynamic>;
+          if (m['type'] == 'connection_init') {
+            socket.add(jsonEncode({'type': 'connection_ack'}));
+          }
+          if (m['type'] == 'subscribe') {
+            subscribes.add((m['payload'] as Map)['operationName'] as String);
+          }
+        });
+      });
+
+      var offline = false;
+      final link = WebSocketLink(
+        url,
+        initialPayload: () => offline
+            ? throw const NetworkException(message: 'offline')
+            : {'t': 'token'},
+      );
+      final errors = <Object>[];
+      final a = link
+          .request(subRequest('A'))
+          .listen((_) {}, onError: errors.add);
+      await Future.delayed(const Duration(milliseconds: 200));
+      offline = true;
+      final b = link
+          .request(subRequest('B'))
+          .listen((_) {}, onError: errors.add);
+      await Future.delayed(const Duration(milliseconds: 200));
+      await a.cancel();
+      await b.cancel();
+      await link.dispose();
+
+      expect(subscribes, ['A', 'B']);
+      expect(errors, isEmpty);
+    });
   });
 
   group('WebSocketLink connection_ack', () {

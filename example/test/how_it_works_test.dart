@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mk_graphql/mk_graphql.dart';
 import 'package:example/graphql/generated/anime.gql.dart';
 
-/// Exercises the exact request/response shape the Optimizations demo page
+/// Exercises the exact request/response shape the "How it works" page
 /// relies on (GetAnimeDetailsReq: a wrapper model around a single root-level
 /// entity) end to end through a real GraphQLClient, so a regression here
 /// fails a test instead of only showing up as a silently-stuck "Loading…"

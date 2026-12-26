@@ -6,12 +6,14 @@ on:
     # verifies the tagged package on its own.
     branches: ['**']
     paths:
+      - 'packages/mk_graphql/**'
       - 'packages/mk_graphql_generator/**'
       - 'generator_e2e/**'
       - 'pubspec.yaml'
       - '.github/workflows/ci-mk_graphql_generator.yml'
   pull_request:
     paths:
+      - 'packages/mk_graphql/**'
       - 'packages/mk_graphql_generator/**'
       - 'generator_e2e/**'
       - 'pubspec.yaml'

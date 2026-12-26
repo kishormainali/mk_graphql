@@ -129,12 +129,12 @@ return failure(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  initial,TResult Function()?  loading,TResult Function( GetAnimeDetailsMediaModel media)?  success,TResult Function( String error)?  failure,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function()?  initial,TResult Function()?  loading,TResult Function( GetAnimeDetailsMediaModel media,  String? problem)?  success,TResult Function( String error)?  failure,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _Initial() when initial != null:
 return initial();case _Loading() when loading != null:
 return loading();case _Success() when success != null:
-return success(_that.media);case _Failure() when failure != null:
+return success(_that.media,_that.problem);case _Failure() when failure != null:
 return failure(_that.error);case _:
   return orElse();
 
@@ -153,12 +153,12 @@ return failure(_that.error);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  initial,required TResult Function()  loading,required TResult Function( GetAnimeDetailsMediaModel media)  success,required TResult Function( String error)  failure,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function()  initial,required TResult Function()  loading,required TResult Function( GetAnimeDetailsMediaModel media,  String? problem)  success,required TResult Function( String error)  failure,}) {final _that = this;
 switch (_that) {
 case _Initial():
 return initial();case _Loading():
 return loading();case _Success():
-return success(_that.media);case _Failure():
+return success(_that.media,_that.problem);case _Failure():
 return failure(_that.error);case _:
   throw StateError('Unexpected subclass');
 
@@ -176,12 +176,12 @@ return failure(_that.error);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  initial,TResult? Function()?  loading,TResult? Function( GetAnimeDetailsMediaModel media)?  success,TResult? Function( String error)?  failure,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function()?  initial,TResult? Function()?  loading,TResult? Function( GetAnimeDetailsMediaModel media,  String? problem)?  success,TResult? Function( String error)?  failure,}) {final _that = this;
 switch (_that) {
 case _Initial() when initial != null:
 return initial();case _Loading() when loading != null:
 return loading();case _Success() when success != null:
-return success(_that.media);case _Failure() when failure != null:
+return success(_that.media,_that.problem);case _Failure() when failure != null:
 return failure(_that.error);case _:
   return null;
 
@@ -258,10 +258,11 @@ String toString() {
 
 
 class _Success implements AnimeDetailsState {
-  const _Success(this.media);
+  const _Success(this.media, {this.problem});
   
 
  final  GetAnimeDetailsMediaModel media;
+ final  String? problem;
 
 /// Create a copy of AnimeDetailsState
 /// with the given fields replaced by the non-null parameter values.
@@ -273,18 +274,18 @@ _$SuccessCopyWith<_Success> get copyWith => __$SuccessCopyWithImpl<_Success>(thi
 
 @override
 bool operator ==(Object other) {
-    return identical(this, other) || (other.runtimeType == runtimeType&&other is _Success&&(identical(other.media, media) || other.media == media));
+    return identical(this, other) || (other.runtimeType == runtimeType&&other is _Success&&(identical(other.media, media) || other.media == media)&&(identical(other.problem, problem) || other.problem == problem));
 }
 
 
 @override
 int get hashCode {
-    return Object.hash(runtimeType,media);
+    return Object.hash(runtimeType,media,problem);
 }
 
 @override
 String toString() {
-    return 'AnimeDetailsState.success(media: $media)';
+    return 'AnimeDetailsState.success(media: $media, problem: $problem)';
 }
 
 
@@ -295,7 +296,7 @@ abstract mixin class _$SuccessCopyWith<$Res> implements $AnimeDetailsStateCopyWi
   factory _$SuccessCopyWith(_Success value, $Res Function(_Success) _then) = __$SuccessCopyWithImpl;
 @useResult
 $Res call({
- GetAnimeDetailsMediaModel media
+ GetAnimeDetailsMediaModel media, String? problem
 });
 
 
@@ -312,10 +313,11 @@ class __$SuccessCopyWithImpl<$Res>
 
 /// Create a copy of AnimeDetailsState
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') $Res call({Object? media = null,}) {
+@pragma('vm:prefer-inline') $Res call({Object? media = null,Object? problem = freezed,}) {
   return _then(_Success(
 null == media ? _self.media : media // ignore: cast_nullable_to_non_nullable
-as GetAnimeDetailsMediaModel,
+as GetAnimeDetailsMediaModel,problem: freezed == problem ? _self.problem : problem // ignore: cast_nullable_to_non_nullable
+as String?,
   ));
 }
 

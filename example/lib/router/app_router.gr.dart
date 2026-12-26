@@ -13,7 +13,7 @@
 import 'package:auto_route/auto_route.dart' as _i4;
 import 'package:example/features/anime/anime_details_page.dart' as _i1;
 import 'package:example/features/anime/anime_list_page.dart' as _i2;
-import 'package:example/features/optimizations/optimizations_page.dart' as _i3;
+import 'package:example/features/how_it_works/how_it_works_page.dart' as _i3;
 import 'package:material_ui/material_ui.dart' as _i5;
 
 /// generated route for
@@ -84,17 +84,17 @@ class AnimeListRoute extends _i4.PageRouteInfo<void> {
 }
 
 /// generated route for
-/// [_i3.OptimizationsPage]
-class OptimizationsRoute extends _i4.PageRouteInfo<void> {
-  const OptimizationsRoute({List<_i4.PageRouteInfo>? children})
-    : super(OptimizationsRoute.name, initialChildren: children);
+/// [_i3.HowItWorksPage]
+class HowItWorksRoute extends _i4.PageRouteInfo<void> {
+  const HowItWorksRoute({List<_i4.PageRouteInfo>? children})
+    : super(HowItWorksRoute.name, initialChildren: children);
 
-  static const String name = 'OptimizationsRoute';
+  static const String name = 'HowItWorksRoute';
 
   static _i4.PageInfo page = _i4.PageInfo(
     name,
     builder: (data) {
-      return const _i3.OptimizationsPage();
+      return const _i3.HowItWorksPage();
     },
   );
 }

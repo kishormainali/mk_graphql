@@ -6,7 +6,7 @@ import 'package:mk_graphql_inspector/mk_graphql_inspector.dart';
 ///
 /// The flag defaults to OFF, mirroring production: in a real app it would be
 /// fed from remote config per user (see docs/mk_graphql_inspector/feature-flags.md).
-/// Here the Optimizations page toggles it by hand.
+/// Here the "How it works" page toggles it by hand.
 @module
 abstract class InspectorModule {
   @lazySingleton

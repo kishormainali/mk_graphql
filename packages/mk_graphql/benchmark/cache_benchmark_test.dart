@@ -56,8 +56,7 @@ class _Req extends GraphQLRequest<_PageData, _Vars> {
   @override
   final _Vars variables;
   @override
-  String get document =>
-      'query GetPage(\$id: String) { items { id name description } }';
+  String get document => 'query GetPage { items { id name description } }';
   @override
   String get operationName => 'GetPage';
   @override
@@ -118,6 +117,22 @@ void main() {
     }
     sw.stop();
     _report('readQuery (memoized after 1st)', sw, readIterations);
+  });
+
+  test('InMemoryCache.readQuery after a write ($itemCount items)', () async {
+    final cache = InMemoryCache();
+    final req = _Req(const _Vars('1'));
+    cache.writeQuery(req, _syntheticPage(itemCount));
+    const other = _Req(_Vars('other'));
+    const otherData = _PageData([_Item('other', 'Other', 'Unrelated')]);
+
+    final sw = Stopwatch()..start();
+    for (var i = 0; i < readIterations; i++) {
+      cache.writeQuery(other, otherData);
+      cache.readQuery(req);
+    }
+    sw.stop();
+    _report('readQuery after a write', sw, readIterations);
   });
 
   test(

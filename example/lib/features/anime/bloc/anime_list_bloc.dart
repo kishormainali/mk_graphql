@@ -3,6 +3,8 @@ import 'package:injectable/injectable.dart';
 import 'package:mk_graphql/mk_graphql.dart';
 import 'package:example/graphql/generated/anime.gql.dart';
 
+import '../../shared/load_problem.dart';
+import '../hidden_genres.dart';
 import 'anime_list_event.dart';
 import 'anime_list_state.dart';
 
@@ -39,15 +41,7 @@ class AnimeListBloc extends Bloc<AnimeListEvent, AnimeListState> {
           GetAnimePagePageMediaModel
         >.page(
           client: _client,
-          initialRequest: GetAnimePageReq(
-            variables: GetAnimePageVars(
-              page: 1,
-              perPage: 20,
-              search: null,
-              genre: null,
-              sort: [MediaSort.popularityDesc],
-            ),
-          ),
+          initialRequest: GetAnimePageReq(variables: _filters),
           getItems: (data) =>
               data.page?.media
                   ?.whereType<GetAnimePagePageMediaModel>()
@@ -61,115 +55,111 @@ class AnimeListBloc extends Bloc<AnimeListEvent, AnimeListState> {
         );
   }
 
+  /// Page 1 of what the user is looking for right now.
+  GetAnimePageVars get _filters => GetAnimePageVars(
+    page: 1,
+    perPage: 20,
+    search: state.searchQuery.trim().isEmpty ? null : state.searchQuery.trim(),
+    genre: state.selectedGenre,
+    sort: [state.currentSort],
+  );
+
+  /// Shows the saved copy at once if there is one, then brings it up to date.
+  Future<void> _showResults() async {
+    final filters = _filters;
+    final request = GetAnimePageReq(variables: filters);
+    final isSaved = _client.cache.writtenAt(request) != null;
+    await _paginator.applyVariables(
+      filters,
+      fetchPolicy: FetchPolicy.cacheFirst,
+    );
+    // Skipped when a newer search or a refresh has taken over meanwhile.
+    if (isSaved && identical(_paginator.currentVariables, filters)) {
+      await _fetchFirstPage();
+    }
+  }
+
+  /// Keeps the current items on screen until the new ones are here.
+  Future<void> _fetchFirstPage() => _paginator.applyVariables(
+    _filters,
+    clearItems: false,
+    fetchPolicy: FetchPolicy.networkOnly,
+  );
+
+  Future<void> _loadGenres(Emitter<AnimeListState> emit) async {
+    try {
+      final data = await _client.getGenres();
+      final genres = [
+        for (final genre in data.genreCollection ?? const <String?>[])
+          if (genre != null && !hiddenGenres.contains(genre)) genre,
+      ];
+      emit(state.copyWith(availableGenres: genres, isLoadingGenres: false));
+    } catch (_) {
+      // The list works without the chips; refreshing tries again.
+      emit(state.copyWith(isLoadingGenres: false));
+    }
+  }
+
   Future<void> _onStarted(
     AnimeListStarted event,
     Emitter<AnimeListState> emit,
   ) async {
-    // 1. Fetch available genres
-    try {
-      final genresData = await _client.getGenres();
-      final genres =
-          genresData.genreCollection?.whereType<String>().toList() ?? [];
-      emit(state.copyWith(availableGenres: genres, isLoadingGenres: false));
-    } catch (_) {
-      emit(state.copyWith(isLoadingGenres: false));
-    }
-
-    // 2. Trigger initial load on paginator
-    _paginator.loadInitial();
-
-    // 3. Stream paginator states directly into bloc state via emit.forEach
-    await emit.forEach<PaginationState<GetAnimePagePageMediaModel>>(
+    // Stream paginator states directly into bloc state via emit.forEach.
+    final states = emit.forEach<PaginationState<GetAnimePagePageMediaModel>>(
       _paginator.stream,
       onData: (pState) => state.copyWith(
         items: pState.items,
         isLoading: pState.isLoading,
         isLoadingMore: pState.isLoadingMore,
         hasMore: pState.hasMore,
-        errorMessage: pState.error?.toString(),
+        errorMessage: pState.error == null ? null : problemText(pState.error),
       ),
     );
+    await Future.wait([states, _loadGenres(emit), _showResults()]);
   }
 
   Future<void> _onFetchNext(
     AnimeListFetchNext event,
     Emitter<AnimeListState> emit,
   ) async {
-    if (_paginator.hasMore && !_paginator.isLoadingMore) {
-      await _paginator.loadNext();
+    if (!_paginator.hasMore ||
+        _paginator.isLoading ||
+        _paginator.isLoadingMore) {
+      return;
     }
+    await _paginator.loadNext();
   }
 
   Future<void> _onRefreshed(
     AnimeListRefreshed event,
     Emitter<AnimeListState> emit,
-  ) async {
-    emit(
-      state.copyWith(
-        searchQuery: '',
-        selectedGenre: null,
-        currentSort: MediaSort.popularityDesc,
-      ),
-    );
-    await _paginator.refetch();
-  }
+  ) => Future.wait([
+    _fetchFirstPage(),
+    if (state.availableGenres.isEmpty) _loadGenres(emit),
+  ]);
 
   Future<void> _onSearchChanged(
     AnimeListSearchChanged event,
     Emitter<AnimeListState> emit,
-  ) async {
+  ) {
     emit(state.copyWith(searchQuery: event.query));
-
-    // Apply search while preserving active selectedGenre and currentSort!
-    await _paginator.applyVariables(
-      GetAnimePageVars(
-        page: 1,
-        perPage: 20,
-        search: event.query.trim().isNotEmpty ? event.query.trim() : null,
-        genre: state.selectedGenre,
-        sort: [state.currentSort],
-      ),
-    );
+    return _showResults();
   }
 
   Future<void> _onGenreChanged(
     AnimeListGenreChanged event,
     Emitter<AnimeListState> emit,
-  ) async {
+  ) {
     emit(state.copyWith(selectedGenre: event.genre));
-
-    // Apply genre while preserving active searchQuery and currentSort!
-    await _paginator.applyVariables(
-      GetAnimePageVars(
-        page: 1,
-        perPage: 20,
-        search: state.searchQuery.trim().isNotEmpty
-            ? state.searchQuery.trim()
-            : null,
-        genre: event.genre,
-        sort: [state.currentSort],
-      ),
-    );
+    return _showResults();
   }
 
   Future<void> _onSortChanged(
     AnimeListSortChanged event,
     Emitter<AnimeListState> emit,
-  ) async {
+  ) {
     emit(state.copyWith(currentSort: event.sort));
-
-    // Apply sort while preserving active searchQuery and selectedGenre!
-    await _paginator.applyVariables(
-      GetAnimePageVars(
-        page: 1,
-        perPage: 20,
-        search: state.searchQuery.trim().isNotEmpty
-            ? state.searchQuery.trim()
-            : null,
-        genre: state.selectedGenre,
-        sort: [event.sort],
-      ),
-    );
+    return _showResults();
   }
 
   @override

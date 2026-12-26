@@ -370,7 +370,7 @@ For in-depth guides, see the [docs/ directory](docs/README.md):
 
 ## 💡 Example App
 
-A full Flutter example using Trevor Blades Countries GraphQL API, AutoRoute, and Injectable is located in [`example/`](example/).
+[`example/`](example/) is a full Flutter app on the public AniList API: search and endless scrolling, linked data, offline reading, and a page that shows the client's caching and retries at work.
 
 To run the example:
 ```bash

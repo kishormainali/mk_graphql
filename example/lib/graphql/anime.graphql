@@ -13,7 +13,15 @@ query GetAnimePage(
       lastPage
       hasNextPage
     }
-    media(type: ANIME, search: $search, sort: $sort, genre: $genre) {
+    # Keep the genres in step with hiddenGenres in hidden_genres.dart.
+    media(
+      type: ANIME
+      search: $search
+      sort: $sort
+      genre: $genre
+      isAdult: false
+      genre_not_in: ["Ecchi", "Hentai"]
+    ) {
       id
       title {
         romaji
@@ -59,6 +67,50 @@ query GetAnimeDetails($id: Int) {
     seasonYear
     popularity
     favourites
+    relations {
+      edges {
+        relationType
+        node {
+          ...LinkedAnime
+        }
+      }
+    }
+    characters(sort: [ROLE, RELEVANCE], perPage: 12) {
+      edges {
+        role
+        node {
+          id
+          name {
+            full
+          }
+          image {
+            large
+          }
+        }
+      }
+    }
+    recommendations(sort: [RATING_DESC], perPage: 12) {
+      nodes {
+        id
+        mediaRecommendation {
+          ...LinkedAnime
+        }
+      }
+    }
+  }
+}
+
+fragment LinkedAnime on Media {
+  id
+  type
+  isAdult
+  genres
+  title {
+    romaji
+    english
+  }
+  coverImage {
+    large
   }
 }
 

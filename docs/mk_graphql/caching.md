@@ -85,7 +85,7 @@ Writes to the same record merge field by field. An embedded object without an id
 
 Field arguments are not part of a record's field names: `posts(first: 10)` and `posts(first: 20)` on the same entity overwrite each other. Use an alias for one of them.
 
-**Circular data is not served from cache.** If cached entities refer back to each other (`User:1` → `User:2` → `User:1`), a query that reaches them reads as a cache miss.
+**Entities may refer back to each other** (`User:1` → `Post:9` → `User:1`). A read follows the query's own selection, so it ends where the query does. `readFragment` and `CompositeGraphQLRequest` have no single selection to follow, and still miss on such data.
 
 ## Stale-while-revalidate
 
@@ -247,4 +247,6 @@ final client = await GraphQLClient.create(
 await client.dispose();
 await cache.close();
 ```
+
+`client.dispose()` leaves a cache you passed in alone, so its data is there on the next start. `cache.clear()` empties it: to remove a user's data at logout, call it after `client.dispose()` and before `cache.close()`.
 

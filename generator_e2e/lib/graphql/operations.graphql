@@ -17,3 +17,7 @@ fragment TypeName on __Type { kind name }
 mutation SaveUser($input: UserInput!) { save(input: $input) { ...UserBits } }
 
 mutation RenameUser($id: ID!, $name: String) { rename(id: $id, name: $name) { id } }
+
+query UserPosts($by: UserBy!) {
+  user(by: $by) { id name posts { id title author { id name } } }
+}

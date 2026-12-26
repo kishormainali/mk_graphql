@@ -3,7 +3,7 @@ import 'package:injectable/injectable.dart';
 import 'package:mk_graphql/mk_graphql.dart';
 import 'package:mk_graphql_inspector/mk_graphql_inspector.dart';
 
-import '../features/optimizations/network_activity_monitor.dart';
+import '../features/how_it_works/network_activity_monitor.dart';
 import 'inspector_module.dart';
 
 @module
@@ -16,7 +16,7 @@ abstract class NetworkModule {
         receiveTimeout: const Duration(seconds: 15),
       ),
     );
-    // Observes/instruments the wire, for the optimizations demo — has no
+    // Observes/instruments the wire, for the "How it works" page — has no
     // effect on requests it doesn't need to fail (see NetworkActivityMonitor).
     dio.interceptors.add(activityMonitor);
     return dio;
@@ -47,11 +47,11 @@ abstract class NetworkModule {
       // re-navigation between the list and details pages doesn't spam the
       // API. Override per-request via GraphQLRequest.staleTime.
       defaultStaleTime: const Duration(seconds: 30),
-      // Cached results survive 2 minutes after their last watcher cancels
-      // before being evicted — long enough to demo cacheTime-driven GC by
-      // waiting on the Optimizations page rather than tuning it down to
-      // something unrealistically short.
-      defaultCacheTime: const Duration(minutes: 2),
+      // How long a query stays cached after its last watcher leaves. Long, so
+      // that pages opened before can still be read offline. It only counts
+      // while the app runs, and only for watchQuery: what future() and
+      // request() save stays until the cache is cleared.
+      defaultCacheTime: const Duration(days: 7),
       // Every query retries transient failures by default (3 attempts,
       // 200ms initial backoff) — matches TanStack Query's default and gives
       // the "simulate flaky network" demo something real to recover from.

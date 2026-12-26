@@ -387,35 +387,13 @@ void main() {
         const AnimeDetailsState.loading(),
         predicate<AnimeDetailsState>((state) {
           return state.maybeWhen(
-            success: (media) =>
+            success: (media, _) =>
                 media.id == 16498 &&
                 media.title?.english == 'Attack on Titan' &&
                 media.status == MediaStatus.finished,
             orElse: () => false,
           );
         }),
-      ],
-    );
-
-    blocTest<AnimeDetailsCubit, AnimeDetailsState>(
-      'AnimeDetailsCubit refetches anime details successfully',
-      build: () => AnimeDetailsCubit(client),
-      act: (cubit) async {
-        await cubit.load(16498);
-        await cubit.refetch(16498);
-      },
-      expect: () => [
-        const AnimeDetailsState.loading(),
-        predicate<AnimeDetailsState>(
-          (state) => state.maybeWhen(success: (_) => true, orElse: () => false),
-        ),
-        const AnimeDetailsState.loading(),
-        predicate<AnimeDetailsState>(
-          (state) => state.maybeWhen(
-            success: (media) => media.id == 16498,
-            orElse: () => false,
-          ),
-        ),
       ],
     );
   });

@@ -19,7 +19,7 @@ import 'package:mk_graphql_inspector/mk_graphql_inspector.dart' as _i478;
 
 import '../features/anime/bloc/anime_details_cubit.dart' as _i256;
 import '../features/anime/bloc/anime_list_bloc.dart' as _i960;
-import '../features/optimizations/network_activity_monitor.dart' as _i581;
+import '../features/how_it_works/network_activity_monitor.dart' as _i34;
 import 'inspector_module.dart' as _i876;
 import 'network_module.dart' as _i567;
 
@@ -35,14 +35,14 @@ extension GetItInjectableX on _i174.GetIt {
     gh.lazySingleton<_i971.ValueNotifier<bool>>(
       () => inspectorModule.provideInspectorFlag(),
     );
-    gh.lazySingleton<_i581.NetworkActivityMonitor>(
-      () => _i581.NetworkActivityMonitor(),
+    gh.lazySingleton<_i34.NetworkActivityMonitor>(
+      () => _i34.NetworkActivityMonitor(),
     );
     gh.lazySingleton<_i478.MkGraphQLInspector>(
       () => inspectorModule.provideInspector(gh<_i971.ValueNotifier<bool>>()),
     );
     gh.lazySingleton<_i361.Dio>(
-      () => networkModule.provideDio(gh<_i581.NetworkActivityMonitor>()),
+      () => networkModule.provideDio(gh<_i34.NetworkActivityMonitor>()),
     );
     await gh.factoryAsync<_i901.GraphQLClient>(
       () => networkModule.provideGraphQLClient(

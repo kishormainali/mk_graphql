@@ -7,6 +7,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../di/injection.dart';
 import '../../graphql/generated/anime.gql.dart';
 import '../../router/app_router.gr.dart';
+import '../shared/load_problem.dart';
+import 'anime_links.dart';
 import 'bloc/anime_list_bloc.dart';
 
 @RoutePage()
@@ -31,22 +33,8 @@ class _AnimeListView extends StatefulWidget {
 }
 
 class _AnimeListViewState extends State<_AnimeListView> {
-  final ScrollController _scrollController = ScrollController();
   final TextEditingController _searchController = TextEditingController();
   Timer? _debounceTimer;
-
-  @override
-  void initState() {
-    super.initState();
-    _scrollController.addListener(_onScroll);
-  }
-
-  void _onScroll() {
-    if (_scrollController.position.pixels >=
-        _scrollController.position.maxScrollExtent - 300) {
-      context.read<AnimeListBloc>().add(const AnimeListEvent.fetchNext());
-    }
-  }
 
   void _onSearchChanged(String query) {
     _debounceTimer?.cancel();
@@ -58,7 +46,6 @@ class _AnimeListViewState extends State<_AnimeListView> {
   @override
   void dispose() {
     _debounceTimer?.cancel();
-    _scrollController.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -74,12 +61,15 @@ class _AnimeListViewState extends State<_AnimeListView> {
           children: [
             Icon(Icons.movie_filter_rounded, color: Color(0xFF38BDF8)),
             SizedBox(width: 8),
-            Text(
-              'AniList Explorer',
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
-                letterSpacing: -0.5,
+            Flexible(
+              child: Text(
+                'AniList Explorer',
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: -0.5,
+                ),
               ),
             ),
           ],
@@ -87,181 +77,185 @@ class _AnimeListViewState extends State<_AnimeListView> {
         actions: [
           IconButton(
             icon: const Icon(Icons.bolt_rounded),
-            tooltip: 'Client optimizations demo',
-            onPressed: () => context.router.push(const OptimizationsRoute()),
+            tooltip: 'How it works',
+            onPressed: () => context.router.push(const HowItWorksRoute()),
           ),
           IconButton(
             icon: const Icon(Icons.refresh_rounded),
-            tooltip: 'Refetch page 1',
+            tooltip: 'Refresh',
             onPressed: () => context.read<AnimeListBloc>().add(
               const AnimeListEvent.refreshed(),
             ),
           ),
         ],
       ),
-      body: BlocListener<AnimeListBloc, AnimeListState>(
-        listenWhen: (prev, curr) =>
-            curr.searchQuery.isEmpty && _searchController.text.isNotEmpty,
-        listener: (context, state) {
-          _searchController.clear();
-        },
-        child: BlocBuilder<AnimeListBloc, AnimeListState>(
-          builder: (context, state) {
-            return Column(
-              children: [
-                // 1. Search Bar
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16.0,
-                    vertical: 8.0,
-                  ),
-                  child: TextField(
-                    controller: _searchController,
-                    onChanged: _onSearchChanged,
-                    style: const TextStyle(color: Colors.white),
-                    decoration: InputDecoration(
-                      hintText:
-                          'Search anime (e.g. Attack on Titan, Naruto)...',
-                      hintStyle: TextStyle(color: Colors.grey.shade500),
-                      prefixIcon: const Icon(
-                        Icons.search,
-                        color: Color(0xFF38BDF8),
-                      ),
-                      suffixIcon: _searchController.text.isNotEmpty
-                          ? IconButton(
-                              icon: const Icon(Icons.clear, color: Colors.grey),
-                              onPressed: () {
-                                _searchController.clear();
-                                _onSearchChanged('');
-                              },
-                            )
-                          : null,
-                      filled: true,
-                      fillColor: const Color(0xFF1E293B),
-                      contentPadding: const EdgeInsets.symmetric(vertical: 0),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide.none,
-                      ),
+      body: BlocBuilder<AnimeListBloc, AnimeListState>(
+        builder: (context, state) {
+          return Column(
+            children: [
+              // 1. Search Bar
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16.0,
+                  vertical: 8.0,
+                ),
+                child: TextField(
+                  controller: _searchController,
+                  onChanged: _onSearchChanged,
+                  style: const TextStyle(color: Colors.white),
+                  decoration: InputDecoration(
+                    hintText: 'Search anime (e.g. Attack on Titan, Naruto)...',
+                    hintStyle: TextStyle(color: Colors.grey.shade500),
+                    prefixIcon: const Icon(
+                      Icons.search,
+                      color: Color(0xFF38BDF8),
+                    ),
+                    suffixIcon: _searchController.text.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.clear, color: Colors.grey),
+                            onPressed: () {
+                              _searchController.clear();
+                              _onSearchChanged('');
+                            },
+                          )
+                        : null,
+                    filled: true,
+                    fillColor: const Color(0xFF1E293B),
+                    contentPadding: const EdgeInsets.symmetric(vertical: 0),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: BorderSide.none,
                     ),
                   ),
                 ),
+              ),
 
-                // 2. Sort & Filter Row
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.sort_rounded,
-                        size: 18,
-                        color: Colors.grey,
+              // 2. Sort & Filter Row
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.sort_rounded,
+                      size: 18,
+                      color: Colors.grey,
+                    ),
+                    const SizedBox(width: 6),
+                    DropdownButton<MediaSort>(
+                      value: state.currentSort,
+                      dropdownColor: const Color(0xFF1E293B),
+                      style: const TextStyle(
+                        color: Color(0xFF38BDF8),
+                        fontSize: 13,
                       ),
-                      const SizedBox(width: 6),
-                      DropdownButton<MediaSort>(
-                        value: state.currentSort,
-                        dropdownColor: const Color(0xFF1E293B),
-                        style: const TextStyle(
-                          color: Color(0xFF38BDF8),
-                          fontSize: 13,
+                      underline: const SizedBox.shrink(),
+                      items: const [
+                        DropdownMenuItem(
+                          value: MediaSort.popularityDesc,
+                          child: Text('Most Popular'),
                         ),
-                        underline: const SizedBox.shrink(),
-                        items: const [
-                          DropdownMenuItem(
-                            value: MediaSort.popularityDesc,
-                            child: Text('Most Popular'),
-                          ),
-                          DropdownMenuItem(
-                            value: MediaSort.trendingDesc,
-                            child: Text('Trending Now'),
-                          ),
-                          DropdownMenuItem(
-                            value: MediaSort.scoreDesc,
-                            child: Text('Top Rated'),
-                          ),
-                          DropdownMenuItem(
-                            value: MediaSort.startDateDesc,
-                            child: Text('Newest'),
-                          ),
-                        ],
-                        onChanged: (val) {
-                          if (val != null && val != state.currentSort) {
-                            context.read<AnimeListBloc>().add(
-                              AnimeListEvent.sortChanged(val),
-                            );
-                          }
-                        },
-                      ),
-                      const Spacer(),
-                      if (state.selectedGenre != null)
-                        TextButton.icon(
-                          style: TextButton.styleFrom(
-                            foregroundColor: Colors.amber,
-                            visualDensity: VisualDensity.compact,
-                          ),
-                          icon: const Icon(Icons.close, size: 14),
-                          label: Text('Clear "${state.selectedGenre}"'),
-                          onPressed: () {
-                            context.read<AnimeListBloc>().add(
-                              const AnimeListEvent.genreChanged(null),
-                            );
-                          },
+                        DropdownMenuItem(
+                          value: MediaSort.trendingDesc,
+                          child: Text('Trending Now'),
                         ),
-                    ],
-                  ),
-                ),
-
-                // 3. Horizontal Genre Chips
-                if (!state.isLoadingGenres && state.availableGenres.isNotEmpty)
-                  SizedBox(
-                    height: 38,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      itemCount: state.availableGenres.length,
-                      separatorBuilder: (context, index) =>
-                          const SizedBox(width: 8),
-                      itemBuilder: (context, index) {
-                        final genre = state.availableGenres[index];
-                        final isSelected = state.selectedGenre == genre;
-                        return ChoiceChip(
-                          label: Text(genre),
-                          labelStyle: TextStyle(
-                            fontSize: 12,
-                            color: isSelected
-                                ? Colors.white
-                                : Colors.grey.shade400,
-                            fontWeight: isSelected
-                                ? FontWeight.bold
-                                : FontWeight.normal,
-                          ),
-                          selected: isSelected,
-                          selectedColor: const Color(0xFF0284C7),
-                          backgroundColor: const Color(0xFF1E293B),
-                          side: BorderSide.none,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          onSelected: (selected) {
-                            context.read<AnimeListBloc>().add(
-                              AnimeListEvent.genreChanged(
-                                selected ? genre : null,
-                              ),
-                            );
-                          },
-                        );
+                        DropdownMenuItem(
+                          value: MediaSort.scoreDesc,
+                          child: Text('Top Rated'),
+                        ),
+                        DropdownMenuItem(
+                          value: MediaSort.startDateDesc,
+                          child: Text('Newest'),
+                        ),
+                      ],
+                      onChanged: (val) {
+                        if (val != null && val != state.currentSort) {
+                          context.read<AnimeListBloc>().add(
+                            AnimeListEvent.sortChanged(val),
+                          );
+                        }
                       },
                     ),
+                    const Spacer(),
+                    if (state.selectedGenre != null)
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          foregroundColor: Colors.amber,
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        icon: const Icon(Icons.close, size: 14),
+                        label: Text('Clear "${state.selectedGenre}"'),
+                        onPressed: () {
+                          context.read<AnimeListBloc>().add(
+                            const AnimeListEvent.genreChanged(null),
+                          );
+                        },
+                      ),
+                  ],
+                ),
+              ),
+
+              // 3. Horizontal Genre Chips
+              if (!state.isLoadingGenres && state.availableGenres.isNotEmpty)
+                SizedBox(
+                  height: 38,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    itemCount: state.availableGenres.length,
+                    separatorBuilder: (context, index) =>
+                        const SizedBox(width: 8),
+                    itemBuilder: (context, index) {
+                      final genre = state.availableGenres[index];
+                      final isSelected = state.selectedGenre == genre;
+                      return ChoiceChip(
+                        label: Text(genre),
+                        labelStyle: TextStyle(
+                          fontSize: 12,
+                          color: isSelected
+                              ? Colors.white
+                              : Colors.grey.shade400,
+                          fontWeight: isSelected
+                              ? FontWeight.bold
+                              : FontWeight.normal,
+                        ),
+                        selected: isSelected,
+                        selectedColor: const Color(0xFF0284C7),
+                        backgroundColor: const Color(0xFF1E293B),
+                        side: BorderSide.none,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        onSelected: (selected) {
+                          context.read<AnimeListBloc>().add(
+                            AnimeListEvent.genreChanged(
+                              selected ? genre : null,
+                            ),
+                          );
+                        },
+                      );
+                    },
                   ),
+                ),
 
-                const SizedBox(height: 8),
+              const SizedBox(height: 8),
 
-                // 4. Grid view displaying bloc items
-                Expanded(child: _buildGridContent(context, state)),
-              ],
-            );
-          },
-        ),
+              // A failed first page leaves nothing more to load, unlike a
+              // failed next page, which is retried at the end of the grid.
+              if (state.errorMessage != null &&
+                  state.items.isNotEmpty &&
+                  !state.hasMore)
+                SavedCopyNote(
+                  problem: state.errorMessage!,
+                  onRetry: () => context.read<AnimeListBloc>().add(
+                    const AnimeListEvent.refreshed(),
+                  ),
+                ),
+
+              // 4. Grid view displaying bloc items
+              Expanded(child: _buildGridContent(context, state)),
+            ],
+          );
+        },
       ),
     );
   }
@@ -273,35 +267,11 @@ class _AnimeListViewState extends State<_AnimeListView> {
       );
     }
 
+    final bloc = context.read<AnimeListBloc>();
     if (state.errorMessage != null && state.items.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(
-                Icons.error_outline,
-                color: Colors.redAccent,
-                size: 48,
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'Failed to load anime: ${state.errorMessage}',
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.white70),
-              ),
-              const SizedBox(height: 16),
-              ElevatedButton.icon(
-                onPressed: () => context.read<AnimeListBloc>().add(
-                  const AnimeListEvent.started(),
-                ),
-                icon: const Icon(Icons.refresh),
-                label: const Text('Try Again'),
-              ),
-            ],
-          ),
-        ),
+      return LoadFailed(
+        problem: state.errorMessage!,
+        onRetry: () => bloc.add(const AnimeListEvent.refreshed()),
       );
     }
 
@@ -318,20 +288,35 @@ class _AnimeListViewState extends State<_AnimeListView> {
       color: const Color(0xFF38BDF8),
       backgroundColor: const Color(0xFF1E293B),
       onRefresh: () async {
-        context.read<AnimeListBloc>().add(const AnimeListEvent.refreshed());
+        bloc.add(const AnimeListEvent.refreshed());
+        await bloc.stream.firstWhere(
+          (s) => !s.isLoading,
+          orElse: () => bloc.state,
+        );
       },
       child: GridView.builder(
-        controller: _scrollController,
         padding: const EdgeInsets.all(12),
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 2,
+        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+          maxCrossAxisExtent: 220,
           childAspectRatio: 0.62,
           crossAxisSpacing: 12,
           mainAxisSpacing: 12,
         ),
-        itemCount: state.items.length + (state.hasMore ? 2 : 0),
+        itemCount: state.items.length + (state.hasMore ? 1 : 0),
         itemBuilder: (context, index) {
           if (index >= state.items.length) {
+            if (state.errorMessage != null) {
+              return Center(
+                child: TextButton.icon(
+                  onPressed: () => bloc.add(const AnimeListEvent.fetchNext()),
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: const Text('Load more'),
+                ),
+              );
+            }
+            // Loading from here rather than on scroll also works when a page
+            // doesn't fill a wide window. The bloc ignores repeats.
+            bloc.add(const AnimeListEvent.fetchNext());
             return const Card(
               color: Color(0xFF1E293B),
               child: Center(
@@ -386,23 +371,7 @@ class _AnimeCard extends StatelessWidget {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  if (imageUrl != null)
-                    Image.network(
-                      imageUrl,
-                      fit: BoxFit.cover,
-                      errorBuilder: (context, error, stackTrace) => Container(
-                        color: const Color(0xFF334155),
-                        child: const Icon(
-                          Icons.broken_image,
-                          color: Colors.grey,
-                        ),
-                      ),
-                    )
-                  else
-                    Container(
-                      color: const Color(0xFF334155),
-                      child: const Icon(Icons.movie, color: Colors.grey),
-                    ),
+                  CoverImage(imageUrl),
 
                   // Score Pill
                   if (score != null)

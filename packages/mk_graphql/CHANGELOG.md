@@ -1,3 +1,15 @@
+## 1.8.1
+
+- **Fix**: `client.dispose()` emptied a `HiveCache`, on disk too, when followed by `cache.close()` as documented. It now clears only a cache the client created itself; call `cache.clear()` to empty your own.
+- **Fix**: queries whose entities refer back to each other (`user { posts { author } }`) are served from the cache. They were always a miss, and so was every other query that reached one of those entities.
+- **Fix**: a result no longer replaces cached fields with `null` when its query didn't ask for them. Results of generated schema operations did. A `CompositeGraphQLRequest` still can.
+- **Fix**: a response that arrives after `client.dispose()` is no longer written to the cache.
+- **Fix**: `GraphQLPaginator` showed whichever reply arrived last, so changing a filter quickly could leave the older results or an older error on screen. A next page still loading during the change was added to the new list, and cached with it. Only the newest load counts now; the future of one it replaced completes with the current `items`.
+- **Fix**: `GraphQLPaginator.loadNext()` after a failure could skip the page that failed, load earlier pages again after a failed `refetch()`, or add unfiltered items to a filtered list and cache the mix.
+- **Fix**: `GraphQLPaginator.refetch()` was ignored while a first page was loading, so resetting a filter quickly did nothing.
+- **Behavior change**: a cached read returns only the fields its document selects, and `watchQuery` no longer emits for entities the query doesn't select. This only shows in hand-written requests that read more than they select, or whose `toJson()` uses other keys than the document.
+- **Behavior change**: `client.dispose()` no longer empties a cache you passed in. If your app relied on that to remove a user's data at logout, call `cache.clear()` after `dispose()` and before `cache.close()`; otherwise the next user can see it.
+
 ## 1.8.0
 
 - **Behavior change**: `watchQuery` streams also emit when a *different* query's response changes an entity they show, as they already did for mutations. Nothing is emitted when the watched data is unchanged.

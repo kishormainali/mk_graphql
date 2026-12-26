@@ -11,6 +11,6 @@ class AppRouter extends RootStackRouter {
   List<AutoRoute> get routes => [
     AutoRoute(page: AnimeListRoute.page, initial: true),
     AutoRoute(page: AnimeDetailsRoute.page, path: '/anime/:id'),
-    AutoRoute(page: OptimizationsRoute.page, path: '/optimizations'),
+    AutoRoute(page: HowItWorksRoute.page, path: '/how-it-works'),
   ];
 }

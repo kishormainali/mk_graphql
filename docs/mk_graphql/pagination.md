@@ -136,14 +136,16 @@ Stops when `getHasNextPage` returns `false` or `getEndCursor` is null or empty.
 |---|---|---|
 | `loadInitial({cancelToken})` | `Future<List<TItem>>` | Fetches the first page and returns items. |
 | `loadNext({cancelToken})` | `Future<List<TItem>>` | Fetches the next page, persists active filter/query variables, merges items, syncs cache under `initialRequest`, and returns the complete accumulated list. |
-| `applyVariables(updateFn, {cancelToken})` | `Future<List<TItem>>` | Dynamically updates variables (e.g. search, filters, sorting), updates the base request on page 1, and fetches the new results without tearing down streams or resetting other active criteria. |
-| `updateVariables(newVariables, {cancelToken})` | `Future<List<TItem>>` | Replaces variables on page 1 and fetches new results. |
+| `updateVariables(updateFn, {cancelToken})` | `Future<List<TItem>>` | Dynamically updates variables (e.g. search, filters, sorting), updates the base request on page 1, and fetches the new results without tearing down streams or resetting other active criteria. |
+| `applyVariables(newVariables, {cancelToken})` | `Future<List<TItem>>` | Replaces variables on page 1 and fetches new results. |
 | `refetch({cancelToken})` | `Future<List<TItem>>` | Restores the query back to `initialRequest` (resetting applied search/filters to default), fetches page 1 with `FetchPolicy.networkOnly`, and resets pagination state. |
 | `loadAll({maxPages = 100, interPageDelay})` | `Future<List<TItem>>` | Continuously fetches subsequent pages until `hasMore` is `false` or `maxPages` is reached. Pass `interPageDelay` (a `Duration?`, default `null`) to wait between pages after the first, instead of requesting every page as fast as each resolves — useful against a rate-limited API. |
 | `dispose()` | `void` | Closes internal streams and controllers. |
 
 ### Filter & Search Lifecycle: Reset vs Persistence
-- **`applyVariables(...)` / `updateVariables(...)`**: Use when users type into a search bar or toggle a filter chip. Only the modified fields change; existing filter values and sort selections are preserved. Page is reset to 1 to show the new query results.
+- **`updateVariables(...)`**: Use when users type into a search bar or toggle a filter chip. Only the fields you change in the callback change; existing filter values and sort selections are preserved. The callback gets the first page's variables, so the list starts again from page 1.
+- **`applyVariables(...)`**: Use when you already have the complete variables, for example built from your own filter state. It replaces all of them.
+- **Overlapping loads**: Changing a filter or refetching replaces a load that is still running. Its late reply or error is ignored, and its future completes with the current `items`.
 - **`loadNext(...)` (Infinite Scroll)**: Persists all current filter, search, and sort variables, requesting `page + 1` and accumulating newly loaded items into `items`.
 - **`refetch(...)` (Pull to Refresh)**: Restores `_baseRequest = initialRequest`, clearing transient filters and search queries to restore the default initial view.
 
@@ -277,11 +279,11 @@ class AnimeListBloc extends Bloc<AnimeListEvent, AnimeListState> {
     });
 
     on<SearchChanged>((event, emit) {
-      _paginator.applyVariables((vars) => vars.copyWith(search: event.query));
+      _paginator.updateVariables((vars) => vars.copyWith(search: event.query));
     });
 
     on<GenreChanged>((event, emit) {
-      _paginator.applyVariables((vars) => vars.copyWith(genre: event.genre));
+      _paginator.updateVariables((vars) => vars.copyWith(genre: event.genre));
     });
 
     on<FetchNextPage>((event, emit) => _paginator.loadNext());

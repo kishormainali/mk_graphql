@@ -19,14 +19,14 @@ const _demoAnimeId = 1;
 /// retry-with-backoff, refetchInterval polling, reconnect/resume refetch
 /// triggers, and HiveCache persistence.
 @RoutePage()
-class OptimizationsPage extends StatefulWidget {
-  const OptimizationsPage({super.key});
+class HowItWorksPage extends StatefulWidget {
+  const HowItWorksPage({super.key});
 
   @override
-  State<OptimizationsPage> createState() => _OptimizationsPageState();
+  State<HowItWorksPage> createState() => _HowItWorksPageState();
 }
 
-class _OptimizationsPageState extends State<OptimizationsPage> {
+class _HowItWorksPageState extends State<HowItWorksPage> {
   final _client = getIt<GraphQLClient>();
   final _monitor = getIt<NetworkActivityMonitor>();
 
@@ -93,8 +93,12 @@ class _OptimizationsPageState extends State<OptimizationsPage> {
     super.dispose();
   }
 
-  void _onActivity() {
-    if (mounted) setState(() {});
+  void _onActivity() => setState(() {});
+
+  /// The demos below finish after an await; the page may be gone by then.
+  @override
+  void setState(VoidCallback fn) {
+    if (mounted) super.setState(fn);
   }
 
   Future<void> _runDedupDemo() async {
@@ -229,12 +233,12 @@ class _OptimizationsPageState extends State<OptimizationsPage> {
       appBar: AppBar(
         backgroundColor: const Color(0xFF0B0F19),
         elevation: 0,
-        title: const Text('Client Optimizations'),
+        title: const Text('How it works'),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const _InspectorFlagCard(),
+          const _Heading('Fewer requests'),
           _Section(
             title: 'Request deduplication',
             description:
@@ -254,6 +258,7 @@ class _OptimizationsPageState extends State<OptimizationsPage> {
               ],
             ),
           ),
+          const _Heading('Fresh data'),
           _Section(
             title: 'Stale-while-revalidate',
             description:
@@ -322,27 +327,6 @@ class _OptimizationsPageState extends State<OptimizationsPage> {
             ),
           ),
           _Section(
-            title: 'Retry with backoff',
-            description:
-                'The client retries transient failures '
-                'automatically (defaultRetry: RetryOptions(), 3 attempts). '
-                'This simulates 2 failed attempts before letting the 3rd '
-                'through, so you can watch it recover.',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                ElevatedButton(
-                  onPressed: _busy ? null : _runRetryDemo,
-                  child: const Text('Simulate 2 flaky attempts, then fetch'),
-                ),
-                if (_retryResult != null) ...[
-                  const SizedBox(height: 8),
-                  Text(_retryResult!, style: _resultStyle),
-                ],
-              ],
-            ),
-          ),
-          _Section(
             title: 'Reconnect / app-resume refetch',
             description:
                 'Call these from a connectivity listener or '
@@ -384,6 +368,41 @@ class _OptimizationsPageState extends State<OptimizationsPage> {
               ],
             ),
           ),
+          const _Heading('Bad connections'),
+          _Section(
+            title: 'Retry with backoff',
+            description:
+                'The client retries transient failures '
+                'automatically (defaultRetry: RetryOptions(), 3 attempts). '
+                'This simulates 2 failed attempts before letting the 3rd '
+                'through, so you can watch it recover.',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ElevatedButton(
+                  onPressed: _busy ? null : _runRetryDemo,
+                  child: const Text('Simulate 2 flaky attempts, then fetch'),
+                ),
+                if (_retryResult != null) ...[
+                  const SizedBox(height: 8),
+                  Text(_retryResult!, style: _resultStyle),
+                ],
+              ],
+            ),
+          ),
+          _Section(
+            title: 'Persistent cache (HiveCache)',
+            description:
+                'Every query on this page is written through to a '
+                'Hive box on disk. Fully close and reopen the app — the '
+                'data above still appears instantly from disk before any '
+                'network call completes.',
+            child: OutlinedButton(
+              onPressed: _busy ? null : _clearPersistedCache,
+              child: const Text('Clear saved data'),
+            ),
+          ),
+          const _Heading('Saving battery'),
           _Section(
             title: 'Battery saver: notifyAppPaused',
             description:
@@ -413,18 +432,8 @@ class _OptimizationsPageState extends State<OptimizationsPage> {
               ],
             ),
           ),
-          _Section(
-            title: 'Persistent cache (HiveCache)',
-            description:
-                'Every query on this page is written through to a '
-                'Hive box on disk. Fully close and reopen the app — the '
-                'data above still appears instantly from disk before any '
-                'network call completes.',
-            child: OutlinedButton(
-              onPressed: _busy ? null : _clearPersistedCache,
-              child: const Text('Clear persisted cache'),
-            ),
-          ),
+          const _Heading('Look inside'),
+          const _InspectorFlagCard(),
           _Section(
             title: 'Live network activity (ground truth)',
             description:
@@ -466,6 +475,27 @@ String _ago(DateTime time) {
   if (diff.inDays >= 1) return 'over a day ago';
   if (diff.inMinutes >= 1) return '${diff.inMinutes}m ago';
   return '${diff.inSeconds}s ago';
+}
+
+class _Heading extends StatelessWidget {
+  final String text;
+
+  const _Heading(this.text);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 12, 4, 8),
+      child: Text(
+        text,
+        style: const TextStyle(
+          color: Color(0xFF38BDF8),
+          fontSize: 18,
+          fontWeight: FontWeight.bold,
+        ),
+      ),
+    );
+  }
 }
 
 class _Section extends StatelessWidget {

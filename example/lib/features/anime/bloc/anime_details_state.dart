@@ -7,7 +7,11 @@ part 'anime_details_state.freezed.dart';
 abstract class AnimeDetailsState with _$AnimeDetailsState {
   const factory AnimeDetailsState.initial() = _Initial;
   const factory AnimeDetailsState.loading() = _Loading;
-  const factory AnimeDetailsState.success(GetAnimeDetailsMediaModel media) =
-      _Success;
+
+  /// [problem] says why [media] couldn't be brought up to date.
+  const factory AnimeDetailsState.success(
+    GetAnimeDetailsMediaModel media, {
+    String? problem,
+  }) = _Success;
   const factory AnimeDetailsState.failure(String error) = _Failure;
 }

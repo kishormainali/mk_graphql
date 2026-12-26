@@ -119,7 +119,7 @@ final fresh = await client.refetch(myReq);
 | `isAuthenticated` | `Future<bool>` | Whether `TokenStorage.i` holds an access token (stored, not server-validated). |
 | `invalidateQueries({operationNames, types, refetchActive})` | `Future<void>` | Evicts and optionally background-refetches matching cached queries. See section 6. |
 | `notifyReconnected()` / `notifyAppResumed()` / `notifyAppPaused()` | `void` | Refetch/pause triggers — see section 6. |
-| `dispose()` | `Future<void>` | Clears revoke-token listeners, clears cache, disposes link pipeline. |
+| `dispose()` | `Future<void>` | Clears revoke-token listeners and a cache the client created itself, disposes link pipeline. |
 
 Every `GraphQLRequest` also has extension methods mirroring the client API: `req.execute(client)`, `req.refetch(client)`, `req.fetchMore(client, nextRequest: ...)`, `req.stream(client)`, `req.watch(client)`.
 
@@ -434,7 +434,8 @@ Genuinely normalized, similar in spirit to Apollo Client's `InMemoryCache`:
 - Reading denormalizes: a write to one operation's result that touches a shared entity is immediately visible when reading/watching any other operation referencing that same entity — no manual invalidation needed.
 - Requires `__typename` in responses, which is why `TypenameLink` (`addTypename: true`) is on by default. **Do not disable it unless your server rejects the extra field.**
 - Custom `keyGetter` via `InMemoryCache(keyGetter: ...)` if your schema's identity field isn't `id`/`_id`.
-- Does *not* deep-merge partial selections of the same entity (shallow record replace/merge), and does not garbage-collect orphaned records — `evict`/`clear` are manual.
+- Writes to the same record merge field by field. An embedded object without an id is merged the same way when both sides have the same `__typename`. Lists and JSON scalars are replaced.
+- After an eviction (`evict`, `invalidateQueries`, `cacheTime`), entity records no cached query references are deleted, from disk too with `HiveCache`. Records stored with `writeFragment` are kept until evicted or `clear()`ed; entities that came only from a mutation or subscription result are not kept. Nothing is freed while nothing is evicted.
 
 ### Watching the cache
 
@@ -520,6 +521,8 @@ await client.dispose();
 await cache.close(); // instance method — hold the HiveCache, don't await inline
 ```
 
+`client.dispose()` leaves a cache you passed in alone, so its data is there on the next start. `cache.clear()` empties it: to remove a user's data at logout, call it after `client.dispose()` and before `cache.close()`.
+
 ---
 
 ## 7. Pagination
@@ -578,15 +581,15 @@ API:
 |---|---|---|
 | `loadInitial({cancelToken})` | `Future<List<TItem>>` | Fetches the first page. |
 | `loadNext({cancelToken})` | `Future<List<TItem>>` | Fetches next page, persists active filter/query vars, returns complete accumulated list. |
-| `applyVariables(updateFn, {cancelToken})` | `Future<List<TItem>>` | Updates variables (search, filters) without tearing down streams; resets to page 1. |
-| `updateVariables(newVariables, {cancelToken})` | `Future<List<TItem>>` | Replaces variables on page 1 and fetches. |
+| `updateVariables(updateFn, {cancelToken})` | `Future<List<TItem>>` | Updates variables (search, filters) without tearing down streams; resets to page 1. |
+| `applyVariables(newVariables, {cancelToken})` | `Future<List<TItem>>` | Replaces variables on page 1 and fetches. |
 | `refetch({cancelToken})` | `Future<List<TItem>>` | Resets to `initialRequest` (clears filters), `FetchPolicy.networkOnly`, resets pagination state. |
 | `loadAll({maxPages = 100, interPageDelay})` | `Future<List<TItem>>` | Fetches subsequent pages until `hasMore` is false or `maxPages` reached. `interPageDelay` (a `Duration?`, default `null`) waits between pages after the first — set it to throttle against a rate-limited API instead of requesting every page back-to-back as fast as each resolves. |
 | `dispose()` | `void` | Closes internal streams/controllers. |
 
 Properties: `items` (`List<TItem>`), `accumulatedData` (`TData?`), `itemsStream` (`Stream<List<TItem>>`, deduped), `state` (`PaginationState<TItem>`: `items`, `isLoading`, `isLoadingMore`, `hasMore`, `error`), `stream` (`Stream<PaginationState<TItem>>`), `isLoading`, `isLoadingMore`, `hasMore`.
 
-Filter/search lifecycle: `applyVariables`/`updateVariables` for search bars / filter chips (resets to page 1, keeps other filters); `loadNext` for infinite scroll (persists all current filters, accumulates); `refetch` for pull-to-refresh (clears transient filters back to `initialRequest`).
+Filter/search lifecycle: `updateVariables` for search bars / filter chips (keeps other filters), `applyVariables` when you have the complete new variables (replaces all); both reset to page 1; `loadNext` for infinite scroll (persists all current filters, accumulates); `refetch` for pull-to-refresh (clears transient filters back to `initialRequest`). A filter change or refetch replaces a load still running: its late reply or error is ignored, and its future completes with the current `items`.
 
 ### Flutter widget example
 
@@ -676,7 +679,7 @@ class AnimeListBloc extends Bloc<AnimeListEvent, AnimeListState> {
         ),
       );
     });
-    on<SearchChanged>((event, emit) => _paginator.applyVariables((vars) => vars.copyWith(search: event.query)));
+    on<SearchChanged>((event, emit) => _paginator.updateVariables((vars) => vars.copyWith(search: event.query)));
     on<FetchNextPage>((event, emit) => _paginator.loadNext());
     on<Refreshed>((event, emit) => _paginator.refetch());
   }

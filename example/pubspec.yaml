@@ -15,7 +15,7 @@ dependencies:
     sdk: flutter
   dio: ^5.11.1
   material_ui: ^1.13.0
-  mk_graphql: ^1.7.0
+  mk_graphql: ^1.8.1
   mk_graphql_inspector: ^0.1.0
   freezed_annotation: ^3.1.0
   json_annotation: ^4.12.0
@@ -39,3 +39,6 @@ dev_dependencies:
   json_serializable: ^6.15.2
   flutter_lints: ^6.0.0
   gql: ^1.0.1
+
+flutter:
+  uses-material-design: true

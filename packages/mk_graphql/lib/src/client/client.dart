@@ -144,6 +144,17 @@ class GraphQLClient {
   /// built via [GraphQLClient.fromLink] (no Dio involved at all).
   final Dio? _ownedDio;
 
+  /// False for a caller-supplied [cache], which [dispose] leaves alone.
+  final bool _ownsCache;
+
+  /// A response that lands after [dispose] must not reach [cache]: it may have
+  /// been cleared at logout.
+  bool _disposed = false;
+
+  /// For [GraphQLPaginator], which writes through [cache] itself.
+  @internal
+  bool get isDisposed => _disposed;
+
   /// Returns the cached [DocumentNode] AST for [document], parsing it only on
   /// first access. Shared with the default [GraphQLRequest.documentNode].
   static DocumentNode getParsedDocument(String document) =>
@@ -377,6 +388,7 @@ class GraphQLClient {
 
     return GraphQLClient._(
       cache: cache ?? InMemoryCache(),
+      ownsCache: cache == null,
       defaultFetchPolicy: defaultFetchPolicy,
       defaultErrorPolicy: defaultErrorPolicy,
       defaultStaleTime: defaultStaleTime,
@@ -444,7 +456,6 @@ class GraphQLClient {
     SslPinning? sslPinning,
     DebugProxy? debugProxy,
   }) async {
-    final resolvedCache = await (cache ?? InMemoryCache());
     return GraphQLClient(
       url: url,
       wsUrl: wsUrl,
@@ -461,7 +472,7 @@ class GraphQLClient {
       refreshCallback: refreshCallback,
       refreshTimeout: refreshTimeout,
       addTypename: addTypename,
-      cache: resolvedCache,
+      cache: await cache,
       defaultFetchPolicy: defaultFetchPolicy,
       defaultErrorPolicy: defaultErrorPolicy,
       defaultStaleTime: defaultStaleTime,
@@ -509,6 +520,7 @@ class GraphQLClient {
 
   GraphQLClient._({
     required this.cache,
+    required bool ownsCache,
     required this.defaultFetchPolicy,
     required this.defaultErrorPolicy,
     required this.loggerOptions,
@@ -518,7 +530,8 @@ class GraphQLClient {
     this.maxConcurrentBackgroundRefetches,
     required Dio? ownedDio,
     required ({Link pipeline, ConnectionStatusSource? statusSource}) built,
-  }) : _ownedDio = ownedDio,
+  }) : _ownsCache = ownsCache,
+       _ownedDio = ownedDio,
        _pipeline = built.pipeline,
        _connectionStatusSource = built.statusSource;
 
@@ -535,6 +548,7 @@ class GraphQLClient {
     this.maxConcurrentBackgroundRefetches,
     ConnectionStatusSource? connectionStatusSource,
   }) : cache = cache ?? InMemoryCache(),
+       _ownsCache = cache == null,
        _ownedDio = null,
        _pipeline = link,
        _connectionStatusSource = connectionStatusSource;
@@ -1122,7 +1136,7 @@ class GraphQLClient {
     );
 
     if (prev == null) {
-      cache.writeQuery(originalRequest, incoming);
+      if (!_disposed) cache.writeQuery(originalRequest, incoming);
       return incoming;
     }
 
@@ -1130,7 +1144,7 @@ class GraphQLClient {
         ? updateQuery(prev, incoming)
         : autoMergeGraphQLData(originalRequest, prev, incoming);
 
-    cache.writeQuery(originalRequest, merged);
+    if (!_disposed) cache.writeQuery(originalRequest, merged);
     return merged;
   }
 
@@ -1459,7 +1473,11 @@ class GraphQLClient {
   /// itself (no `dio:` argument was passed to the factory) — a caller-
   /// supplied [Dio] is theirs to close, since they may still hold a
   /// reference to it elsewhere.
+  ///
+  /// Likewise a `cache:` passed in is left alone, for the caller to clear or
+  /// close: clearing it would erase a persisted cache.
   Future<void> dispose() async {
+    _disposed = true;
     for (final active in _activeQueries.values) {
       active.gcTimer?.cancel();
       for (final t in active.refetchIntervalTimers) {
@@ -1470,7 +1488,7 @@ class GraphQLClient {
     _inFlight.clear();
 
     AuthLink.clearRevokeTokenListeners();
-    cache.clear();
+    if (_ownsCache) cache.clear();
     await _pipeline.dispose();
     _ownedDio?.close();
   }
@@ -1501,7 +1519,7 @@ class GraphQLClient {
       statusNotifier: statusNotifier,
       resubscribeVariables: resubscribeVariables,
     )) {
-      if (response.data != null && !response.hasErrors) {
+      if (!_disposed && response.data != null && !response.hasErrors) {
         cache.writeQuery(req, response.data as TData);
       }
       yield response;
@@ -1599,7 +1617,8 @@ class GraphQLClient {
                 // place. Written before add(): a listener may cancel as soon
                 // as it receives the event.
                 final target = cache;
-                if (target is ResultWritingCache &&
+                if (!_disposed &&
+                    target is ResultWritingCache &&
                     response.data != null &&
                     !response.hasErrors &&
                     (_isMutation(gqlReq) || _isSubscription(gqlReq))) {

@@ -9,3 +9,4 @@ workspace:
   - packages/mk_graphql_generator
   - packages/mk_graphql_inspector
   - example
+  - generator_e2e

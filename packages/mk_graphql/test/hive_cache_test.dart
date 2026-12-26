@@ -369,7 +369,7 @@ void main() {
 
     test('keeps a cache the app passed in, on disk too', () async {
       final cache = await HiveCache.open(boxName: 'gql_cache_dispose_test');
-      final client = GraphQLClient(url: url, cache: cache);
+      final client = await GraphQLClient.create(url: url, cache: cache);
       cache.writeQuery(req, alice);
       await client.dispose();
       await cache.close();

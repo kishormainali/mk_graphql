@@ -357,6 +357,50 @@ class _FlakyLink extends Link {
 // Tests
 // ---------------------------------------------------------------------------
 
+typedef _Json = Map<String, dynamic>;
+
+class _MapReq extends GraphQLRequest<_Json, _Json> {
+  const _MapReq(this.document, {super.fetchPolicy});
+  @override
+  final String document;
+  @override
+  String get operationName => document.split(' ')[1];
+  @override
+  _Json get variables => const {};
+  @override
+  _Json toJsonVars(_Json vars) => vars;
+  @override
+  _Json parseData(_Json json) => json;
+  @override
+  _MapReq copyWithRequest({
+    _Json? variables,
+    FetchPolicy? fetchPolicy,
+    ErrorPolicy? errorPolicy,
+    Map<String, String>? headers,
+    dio.CancelToken? cancelToken,
+    _Json? optimisticResponse,
+  }) => _MapReq(document, fetchPolicy: fetchPolicy ?? this.fetchPolicy);
+}
+
+/// Answers every request once [release] completes.
+class _HeldLink extends Link {
+  final release = Completer<void>();
+  int requests = 0;
+
+  @override
+  Stream<gql.Response> request(
+    gql.Request request, [
+    NextLink? forward,
+  ]) async* {
+    requests++;
+    await release.future;
+    yield const gql.Response(
+      data: {'__typename': 'User', 'id': '1', 'name': 'Ada'},
+      response: {},
+    );
+  }
+}
+
 void main() {
   // TokenStorage.init() uses SharedPreferencesAsync (fresh-install flag) and
   // the secure-storage mock — give it in-memory platforms.
@@ -3998,6 +4042,44 @@ void main() {
       expect(client.connectionState.lastError, 'x');
       await client.dispose();
     });
+  });
+
+  test('responses that land after dispose() are not cached', () async {
+    final link = _HeldLink();
+    final cache = InMemoryCache();
+    final client = GraphQLClient.fromLink(link, cache: cache);
+    const paged = _MapReq('query Paged { id name }');
+
+    final responses = [
+      client.future(
+        const _MapReq(
+          'query Q { id name }',
+          fetchPolicy: FetchPolicy.networkOnly,
+        ),
+      ),
+      client.future(const _MapReq('mutation M { id name }')),
+      // Nothing to merge with, then something.
+      client.fetchMore(
+        originalRequest: paged,
+        nextRequest: const _MapReq('query Next { id name }'),
+      ),
+      client.fetchMore(
+        originalRequest: paged,
+        nextRequest: const _MapReq('query Last { id name }'),
+        previousData: {'id': '0'},
+      ),
+    ];
+    await pumpEventQueue();
+    expect(link.requests, 4);
+
+    await client.dispose();
+    cache.clear();
+    link.release.complete();
+
+    for (final data in await Future.wait(responses)) {
+      expect(data['name'], 'Ada');
+    }
+    expect(cache.exportAll(), isEmpty);
   });
 }
 

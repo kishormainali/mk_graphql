@@ -147,6 +147,14 @@ class GraphQLClient {
   /// False for a caller-supplied [cache], which [dispose] leaves alone.
   final bool _ownsCache;
 
+  /// A response that lands after [dispose] must not reach [cache]: it may have
+  /// been cleared at logout.
+  bool _disposed = false;
+
+  /// For [GraphQLPaginator], which writes through [cache] itself.
+  @internal
+  bool get isDisposed => _disposed;
+
   /// Returns the cached [DocumentNode] AST for [document], parsing it only on
   /// first access. Shared with the default [GraphQLRequest.documentNode].
   static DocumentNode getParsedDocument(String document) =>
@@ -1128,7 +1136,7 @@ class GraphQLClient {
     );
 
     if (prev == null) {
-      cache.writeQuery(originalRequest, incoming);
+      if (!_disposed) cache.writeQuery(originalRequest, incoming);
       return incoming;
     }
 
@@ -1136,7 +1144,7 @@ class GraphQLClient {
         ? updateQuery(prev, incoming)
         : autoMergeGraphQLData(originalRequest, prev, incoming);
 
-    cache.writeQuery(originalRequest, merged);
+    if (!_disposed) cache.writeQuery(originalRequest, merged);
     return merged;
   }
 
@@ -1469,6 +1477,7 @@ class GraphQLClient {
   /// Likewise a `cache:` passed in is left alone, for the caller to clear or
   /// close: clearing it would erase a persisted cache.
   Future<void> dispose() async {
+    _disposed = true;
     for (final active in _activeQueries.values) {
       active.gcTimer?.cancel();
       for (final t in active.refetchIntervalTimers) {
@@ -1510,7 +1519,7 @@ class GraphQLClient {
       statusNotifier: statusNotifier,
       resubscribeVariables: resubscribeVariables,
     )) {
-      if (response.data != null && !response.hasErrors) {
+      if (!_disposed && response.data != null && !response.hasErrors) {
         cache.writeQuery(req, response.data as TData);
       }
       yield response;
@@ -1608,7 +1617,8 @@ class GraphQLClient {
                 // place. Written before add(): a listener may cancel as soon
                 // as it receives the event.
                 final target = cache;
-                if (target is ResultWritingCache &&
+                if (!_disposed &&
+                    target is ResultWritingCache &&
                     response.data != null &&
                     !response.hasErrors &&
                     (_isMutation(gqlReq) || _isSubscription(gqlReq))) {

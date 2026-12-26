@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gql_exec/gql_exec.dart' as gql;
 import 'package:gql_link/gql_link.dart';
@@ -10,6 +12,22 @@ class _MockDataLink extends Link {
   @override
   Stream<gql.Response> request(gql.Request req, [NextLink? forward]) async* {
     yield gql.Response(data: handle(req), response: const {});
+  }
+}
+
+/// Answers the first page at once, the rest once [release] completes.
+class _HeldPageLink extends Link {
+  final release = Completer<void>();
+
+  @override
+  Stream<gql.Response> request(gql.Request req, [NextLink? forward]) async* {
+    if (req.variables['offset'] != 0) await release.future;
+    yield const gql.Response(
+      data: {
+        'items': ['a'],
+      },
+      response: {},
+    );
   }
 }
 
@@ -394,6 +412,31 @@ void main() {
   });
 
   group('GraphQLPaginator Automatic Accumulation Tests', () {
+    test('a page that lands after dispose() is not cached', () async {
+      final link = _HeldPageLink();
+      final cache = InMemoryCache();
+      final client = GraphQLClient.fromLink(link, cache: cache);
+      final paginator = GraphQLPaginator<_PageData, _PageVars, String>.offset(
+        client: client,
+        initialRequest: _PageReq(const _PageVars(offset: 0, limit: 1)),
+        getItems: (d) => d.items,
+        updateOffset: (curr, offset, limit) =>
+            _PageVars(offset: offset, limit: limit),
+        limit: 1,
+      );
+      await paginator.loadInitial();
+
+      final next = paginator.loadNext();
+      await pumpEventQueue();
+      await client.dispose();
+      cache.clear();
+      link.release.complete();
+
+      expect(await next, ['a', 'a']);
+      expect(cache.exportAll(), isEmpty);
+      paginator.dispose();
+    });
+
     test(
       'GraphQLPaginator automatically accumulates items and updates cache across pages',
       () async {

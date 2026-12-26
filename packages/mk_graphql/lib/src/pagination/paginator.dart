@@ -249,7 +249,9 @@ class GraphQLPaginator<TData, TVars, TItem> {
           _accumulatedData as TData,
           data,
         );
-        client.cache.writeQuery(_baseRequest, _accumulatedData as TData);
+        if (!client.isDisposed) {
+          client.cache.writeQuery(_baseRequest, _accumulatedData as TData);
+        }
       } else {
         _accumulatedData = data;
       }

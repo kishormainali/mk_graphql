@@ -361,4 +361,44 @@ void main() {
       await cache2.close();
     });
   });
+
+  group('GraphQLClient.dispose', () {
+    final req = _TestReq(const _TestVars('1'));
+    const alice = _TestData(id: '1', name: 'Alice');
+    const url = 'https://x.test/graphql';
+
+    test('keeps a cache the app passed in, on disk too', () async {
+      final cache = await HiveCache.open(boxName: 'gql_cache_dispose_test');
+      final client = GraphQLClient(url: url, cache: cache);
+      cache.writeQuery(req, alice);
+      await client.dispose();
+      await cache.close();
+
+      final reopened = await HiveCache.open(boxName: 'gql_cache_dispose_test');
+      expect(reopened.readQuery(req)?.name, 'Alice');
+      await reopened.close();
+    });
+
+    test('leaves a shared cache to the other client', () async {
+      final cache = InMemoryCache();
+      final a = GraphQLClient(url: url, cache: cache);
+      final b = GraphQLClient(url: url, cache: cache);
+      cache.writeQuery(req, alice);
+      await a.dispose();
+      expect(b.cache.readQuery(req)?.name, 'Alice');
+      await b.dispose();
+    });
+
+    test('clears a cache the client made itself', () async {
+      for (final client in [
+        GraphQLClient(url: url),
+        await GraphQLClient.create(url: url),
+        GraphQLClient.fromLink(HttpLink(url)),
+      ]) {
+        client.cache.writeQuery(req, alice);
+        await client.dispose();
+        expect(client.cache.readQuery(req), isNull);
+      }
+    });
+  });
 }

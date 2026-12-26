@@ -144,6 +144,9 @@ class GraphQLClient {
   /// built via [GraphQLClient.fromLink] (no Dio involved at all).
   final Dio? _ownedDio;
 
+  /// False for a caller-supplied [cache], which [dispose] leaves alone.
+  final bool _ownsCache;
+
   /// Returns the cached [DocumentNode] AST for [document], parsing it only on
   /// first access. Shared with the default [GraphQLRequest.documentNode].
   static DocumentNode getParsedDocument(String document) =>
@@ -377,6 +380,7 @@ class GraphQLClient {
 
     return GraphQLClient._(
       cache: cache ?? InMemoryCache(),
+      ownsCache: cache == null,
       defaultFetchPolicy: defaultFetchPolicy,
       defaultErrorPolicy: defaultErrorPolicy,
       defaultStaleTime: defaultStaleTime,
@@ -444,7 +448,6 @@ class GraphQLClient {
     SslPinning? sslPinning,
     DebugProxy? debugProxy,
   }) async {
-    final resolvedCache = await (cache ?? InMemoryCache());
     return GraphQLClient(
       url: url,
       wsUrl: wsUrl,
@@ -461,7 +464,7 @@ class GraphQLClient {
       refreshCallback: refreshCallback,
       refreshTimeout: refreshTimeout,
       addTypename: addTypename,
-      cache: resolvedCache,
+      cache: await cache,
       defaultFetchPolicy: defaultFetchPolicy,
       defaultErrorPolicy: defaultErrorPolicy,
       defaultStaleTime: defaultStaleTime,
@@ -509,6 +512,7 @@ class GraphQLClient {
 
   GraphQLClient._({
     required this.cache,
+    required bool ownsCache,
     required this.defaultFetchPolicy,
     required this.defaultErrorPolicy,
     required this.loggerOptions,
@@ -518,7 +522,8 @@ class GraphQLClient {
     this.maxConcurrentBackgroundRefetches,
     required Dio? ownedDio,
     required ({Link pipeline, ConnectionStatusSource? statusSource}) built,
-  }) : _ownedDio = ownedDio,
+  }) : _ownsCache = ownsCache,
+       _ownedDio = ownedDio,
        _pipeline = built.pipeline,
        _connectionStatusSource = built.statusSource;
 
@@ -535,6 +540,7 @@ class GraphQLClient {
     this.maxConcurrentBackgroundRefetches,
     ConnectionStatusSource? connectionStatusSource,
   }) : cache = cache ?? InMemoryCache(),
+       _ownsCache = cache == null,
        _ownedDio = null,
        _pipeline = link,
        _connectionStatusSource = connectionStatusSource;
@@ -1459,6 +1465,9 @@ class GraphQLClient {
   /// itself (no `dio:` argument was passed to the factory) — a caller-
   /// supplied [Dio] is theirs to close, since they may still hold a
   /// reference to it elsewhere.
+  ///
+  /// Likewise a `cache:` passed in is left alone, for the caller to clear or
+  /// close: clearing it would erase a persisted cache.
   Future<void> dispose() async {
     for (final active in _activeQueries.values) {
       active.gcTimer?.cancel();
@@ -1470,7 +1479,7 @@ class GraphQLClient {
     _inFlight.clear();
 
     AuthLink.clearRevokeTokenListeners();
-    cache.clear();
+    if (_ownsCache) cache.clear();
     await _pipeline.dispose();
     _ownedDio?.close();
   }

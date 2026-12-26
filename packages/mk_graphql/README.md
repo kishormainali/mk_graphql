@@ -210,7 +210,7 @@ final firstPageItems = await paginator.loadInitial();
 final accumulatedItems = await paginator.loadNext();
 
 // 4. Dynamically apply search queries or filters (restarts page 1 without wiping other criteria):
-paginator.applyVariables((currentVars) => currentVars.copyWith(
+paginator.updateVariables((currentVars) => currentVars.copyWith(
   search: 'Naruto',
   genre: 'Action',
 ));
@@ -247,7 +247,7 @@ class AnimeListBloc extends Bloc<AnimeListEvent, AnimeListState> {
     });
 
     on<SearchChanged>((event, emit) {
-      _paginator.applyVariables((v) => v.copyWith(search: event.query));
+      _paginator.updateVariables((v) => v.copyWith(search: event.query));
     });
 
     on<FetchNextPage>((event, emit) => _paginator.loadNext());

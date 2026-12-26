@@ -167,7 +167,7 @@ final initialItems = await paginator.loadInitial();
 final allLoadedItems = await paginator.loadNext();
 
 // 3. Dynamically apply filters / search (restarts page 1 without tearing down streams)
-paginator.applyVariables((vars) => vars.copyWith(search: 'keyword'));
+paginator.updateVariables((vars) => vars.copyWith(search: 'keyword'));
 
 // 4. Reactively stream items
 paginator.itemsStream.listen((items) {

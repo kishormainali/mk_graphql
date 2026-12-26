@@ -581,15 +581,15 @@ API:
 |---|---|---|
 | `loadInitial({cancelToken})` | `Future<List<TItem>>` | Fetches the first page. |
 | `loadNext({cancelToken})` | `Future<List<TItem>>` | Fetches next page, persists active filter/query vars, returns complete accumulated list. |
-| `applyVariables(updateFn, {cancelToken})` | `Future<List<TItem>>` | Updates variables (search, filters) without tearing down streams; resets to page 1. |
-| `updateVariables(newVariables, {cancelToken})` | `Future<List<TItem>>` | Replaces variables on page 1 and fetches. |
+| `updateVariables(updateFn, {cancelToken})` | `Future<List<TItem>>` | Updates variables (search, filters) without tearing down streams; resets to page 1. |
+| `applyVariables(newVariables, {cancelToken})` | `Future<List<TItem>>` | Replaces variables on page 1 and fetches. |
 | `refetch({cancelToken})` | `Future<List<TItem>>` | Resets to `initialRequest` (clears filters), `FetchPolicy.networkOnly`, resets pagination state. |
 | `loadAll({maxPages = 100, interPageDelay})` | `Future<List<TItem>>` | Fetches subsequent pages until `hasMore` is false or `maxPages` reached. `interPageDelay` (a `Duration?`, default `null`) waits between pages after the first — set it to throttle against a rate-limited API instead of requesting every page back-to-back as fast as each resolves. |
 | `dispose()` | `void` | Closes internal streams/controllers. |
 
 Properties: `items` (`List<TItem>`), `accumulatedData` (`TData?`), `itemsStream` (`Stream<List<TItem>>`, deduped), `state` (`PaginationState<TItem>`: `items`, `isLoading`, `isLoadingMore`, `hasMore`, `error`), `stream` (`Stream<PaginationState<TItem>>`), `isLoading`, `isLoadingMore`, `hasMore`.
 
-Filter/search lifecycle: `applyVariables`/`updateVariables` for search bars / filter chips (resets to page 1, keeps other filters); `loadNext` for infinite scroll (persists all current filters, accumulates); `refetch` for pull-to-refresh (clears transient filters back to `initialRequest`). A filter change or refetch replaces a load still running: its late reply or error is ignored, and its future completes with the current `items`.
+Filter/search lifecycle: `updateVariables` for search bars / filter chips (keeps other filters), `applyVariables` when you have the complete new variables (replaces all); both reset to page 1; `loadNext` for infinite scroll (persists all current filters, accumulates); `refetch` for pull-to-refresh (clears transient filters back to `initialRequest`). A filter change or refetch replaces a load still running: its late reply or error is ignored, and its future completes with the current `items`.
 
 ### Flutter widget example
 
@@ -679,7 +679,7 @@ class AnimeListBloc extends Bloc<AnimeListEvent, AnimeListState> {
         ),
       );
     });
-    on<SearchChanged>((event, emit) => _paginator.applyVariables((vars) => vars.copyWith(search: event.query)));
+    on<SearchChanged>((event, emit) => _paginator.updateVariables((vars) => vars.copyWith(search: event.query)));
     on<FetchNextPage>((event, emit) => _paginator.loadNext());
     on<Refreshed>((event, emit) => _paginator.refetch());
   }

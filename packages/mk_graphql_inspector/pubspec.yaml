@@ -1,6 +1,6 @@
 name: mk_graphql_inspector
 description: In-app GraphQL traffic inspector for mk_graphql (Alice/Chucker-style), switchable at runtime by feature flags.
-version: 0.1.1
+version: 0.1.2
 
 homepage: https://github.com/kishormainali/mk_graphql
 repository: https://github.com/kishormainali/mk_graphql/tree/main/packages/mk_graphql_inspector

@@ -1,4 +1,4 @@
-## Unreleased
+## 0.1.2
 
 - **Perf**: redaction checks each distinct key once per response instead of once per occurrence.
 

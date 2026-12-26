@@ -46,8 +46,9 @@ class InspectorRedaction {
 
   // Lowercases and strips `-`, `_` and spaces so `X-Api-Key`, `x_api_key`
   // and `apikey` compare equal.
-  static String _norm(String s) =>
-      s.toLowerCase().replaceAll(RegExp(r'[-_ ]'), '');
+  static final RegExp _separators = RegExp(r'[-_ ]');
+
+  static String _norm(String s) => s.toLowerCase().replaceAll(_separators, '');
 
   bool _sensitiveKey(String key) {
     final k = _norm(key);
@@ -141,7 +142,7 @@ class InspectorRedaction {
       final e = it.current;
       final key = e.key.toString();
       final val = e.value;
-      out[key] = (val != null && _sensitiveKey(key))
+      out[key] = (val != null && (w.sensitive[key] ??= _sensitiveKey(key)))
           ? mask
           : _copy(val, depth + 1, w);
     }
@@ -600,4 +601,7 @@ class InspectorRedaction {
 class _Walk {
   int nodes = 0;
   final Set<Object> path = HashSet<Object>.identity();
+
+  /// Verdict per key: responses repeat the same few keys on every item.
+  final Map<String, bool> sensitive = {};
 }

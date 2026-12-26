@@ -24,8 +24,9 @@ const _operations = r'''
   fragment Bits on User { id role }
 ''';
 
-const _trimmed =
-    '@Freezed(map: FreezedMapOptions.none, when: FreezedWhenOptions.none)';
+// Classes with `explicitNulls` have a `toJson` of their own.
+final _trimmed = RegExp(r'@Freezed\(\s*(toJson: false,\s*)?'
+    r'map: FreezedMapOptions\.none,\s*when: FreezedWhenOptions\.none,?\s*\)');
 
 /// Every Dart file generated for the schema and for the operations file.
 Future<String> _generate({bool? freezedPatterns}) async {
@@ -67,8 +68,12 @@ void main() {
 
       final classes =
           _count(RegExp(r'^abstract class ', multiLine: true), code);
-      expect(_count(RegExp(r'^@freezed$', multiLine: true), code), classes);
-      expect(code, isNot(contains('@Freezed(')));
+      expect(
+          _count(
+              RegExp(r'^@(freezed|Freezed\(toJson: false\))$', multiLine: true),
+              code),
+          classes);
+      expect(code, isNot(contains('FreezedMapOptions')));
     });
 
     test('are part of the cache key', () {

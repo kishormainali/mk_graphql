@@ -15,12 +15,12 @@ lib/graphql/
     │   └── inputs.dart                 # every schema input type
     ├── models/
     │   └── models.dart                 # every schema object type (Query/Mutation/Subscription excluded), union and interface
-    ├── schema.gql.dart                 # schema operations; exports enums, inputs and models
+    ├── schema.gql.dart                 # exports enums, inputs and models; schema operations if enabled
     ├── operations.gql.dart             # everything generated from operations.graphql
     └── operations.gql.freezed.dart     # its parts (`.gql.g.dart` too)
 ```
 
-Each `.graphql`/`.gql` file produces **one library**, `generated/{fileName}.gql.dart` beside it. It declares every `Vars`, model, `Req` and fragment class of that file plus its `GraphQLClient` extension, and re-exports the shared enums, inputs and schema models. That one import is all you need.
+Each `.graphql`/`.gql` file produces **one library**, `generated/{fileName}.gql.dart` beside it. It declares every `Vars`, model, `Req` and fragment class of that file plus its `GraphQLClient` extension, and re-exports the shared enums and inputs. That one import is all you need to run its operations. The schema-wide `{Type}Model` classes come from the schema library, `schema.gql.dart`.
 
 The schema file additionally produces `enums/enums.dart`, `inputs/inputs.dart` and `models/models.dart` (the last only if [`schema_operations`](configuration.md#schema_operations) leaves any models); they and the schema library are written to [`shared_dir`](configuration.md#shared_dir). Parts are only emitted for a library that has classes.
 
@@ -30,7 +30,7 @@ The set of output files depends only on input paths and `build.yaml`, never on f
 
 Because a file is one library, class names are unique within it. Names built from operation and fragment names (`{Operation}Vars`, `{Operation}Model`, `{Operation}Req`, `{Fragment}Fragment`) are taken first; a nested selection class that would reuse one gets a number (`GetUserModel2` for `query Get { user { ... } }` next to `query GetUser`).
 
-Across libraries, names can still meet. An operation called `User` declares `UserReq`, `UserVars` and `UserModel`, and so may the schema (a `User` type, a `user` root field). Inside the operation's library its own classes win over the re-exported schema models. A file that imports both libraries and uses such a name needs a prefix:
+Across libraries, names can still meet. An operation called `User` declares `UserReq`, `UserVars` and `UserModel`, and so may the schema (a `User` type, a `user` root field). A file that imports both libraries and uses such a name needs a prefix:
 
 ```dart
 import 'generated/operations.gql.dart';
@@ -39,13 +39,47 @@ import 'generated/schema.gql.dart' as schema;
 
 A prefix doesn't separate extension methods. If both libraries define `client.user(...)`, name the extension: `schema.SchemaGraphQLClientExtension(client).user(...)`.
 
+### Names
+
+GraphQL names are turned into camelCase fields and PascalCase classes, with the original kept for JSON. A name Dart can't use there gets a `g` prefix: keywords (`class` → `gClass`), members every class has (`hashCode` → `gHashCode`) and, for client methods and their parameters, what `GraphQLClient` already uses (`$headers` → `gHeaders`). Names that would become the same are numbered (`id`, `_id` → `id`, `id2`).
+
+### Descriptions and deprecations
+
+The schema's descriptions become doc comments, and `@deprecated(reason: ...)` becomes `@Deprecated(...)`, on enums, inputs, schema models and the fields of operation results.
+
+## Input types
+
+- A field, argument or variable with a default value is optional. The default is generated in Dart where it can be (scalars, enums, lists of them); otherwise the value is left out of the request and the server applies its default.
+- An optional field left `null` is omitted from the request; see below for sending `null`.
+- An input marked `@oneOf` asserts, in debug mode, that exactly one field is set.
+- `Upload` fields take an `Upload` (a dio `MultipartFile`), at any depth.
+
+### Sending an explicit `null`
+
+Many servers read a missing field as "leave it" and `null` as "clear it". To send `null`, name the field in `explicitNulls`, which every input, `Vars` class and client method with optional fields has:
+
+```dart
+await client.updateUser(id: '1', explicitNulls: {UpdateUserVarsNullable.avatar});
+
+// With Dart 3.10 or later, and inside an input object:
+await client.saveUser(input: UserInput(id: '1', explicitNulls: {.avatar}));
+```
+
+- The fields are an enum, `{Class}Nullable`, so only those the schema lets be `null` can be named.
+- A named field is sent as `null` even if it has a value or a default. After `copyWith(avatar: ...)`, also pass `explicitNulls: const {}` to send the new value.
+- `@oneOf` inputs don't have it: their fields can't be `null`.
+
+## Unions and interfaces
+
+A selection with fragments on particular types becomes a sealed class with one class per selected type, so it can be `switch`ed on. A fragment on another interface (`... on Node`) applies to each type implementing it. Types not selected parse to an `...Unknown...` class with the common fields.
+
 ## Subscriptions
 
 A `subscription` operation (from a `.graphql` file, or a field of the schema's `Subscription` type) generates the same `Req`/`Vars`/model classes as a query, but its client extension has a single `Stream<Model> name({...})` method — no `Future` form, no `refetch`. Pass `wsUrl`/`sseUrl` to `GraphQLClient` to use it; see [authentication](../mk_graphql/authentication.md#subscriptions).
 
 ## Schema-driven operations
 
-Beyond whatever you write in `.graphql` operation files, **every field on `Query`, `Mutation` and `Subscription` in the schema** (or the ones chosen by [`schema_operations`](configuration.md#schema_operations)) gets a `{Field}Req`/`{Field}Vars` pair and `GraphQLClient` extension methods (`client.{field}(...)`, `client.{field}Stream(...)`, `client.refetch{Field}(...)`; a subscription gets the single stream method) in `schema.gql.dart`, with no field-level trimming. This is a convenience for ad-hoc calls; anything you hand-write a `.graphql` operation for gets the trimmed, operation-scoped model described below instead.
+Off by default. With [`schema_operations`](configuration.md#schema_operations) set to `all` or a list of fields, **each chosen field on `Query`, `Mutation` and `Subscription` in the schema** also gets a `{Field}Req`/`{Field}Vars` pair and `GraphQLClient` extension methods (`client.{field}(...)`, `client.{field}Stream(...)`, `client.refetch{Field}(...)`; a subscription gets the single stream method) in `schema.gql.dart`, with no field-level trimming. This is a convenience for ad-hoc calls; anything you hand-write a `.graphql` operation for gets the trimmed, operation-scoped model described below instead.
 
 The extension methods return the field itself, typed with the schema's nullability (`Future<UserModel?> user(...)` for `user(id: ID!): User`).
 
@@ -120,7 +154,7 @@ Fragment spreads are resolved transitively (a fragment spreading another fragmen
 
 ### What `models/models.dart` is for
 
-The schema-wide `{Type}Model` classes are still generated — by default one per non-root object type in the schema, fewer or none under [`schema_operations`](configuration.md#schema_operations), all declared together in `models/models.dart` — because [schema-driven operations](#schema-driven-operations) and any code you write by hand need a way to reference "the full shape of a `User`". They are simply never used to deserialize a hand-written operation's trimmed response.
+The schema-wide `{Type}Model` classes are still generated — by default one per non-root object type in the schema, fewer or none if you set [`schema_operations`](configuration.md#schema_operations) to a list or `none` — all declared together in `models/models.dart` — because [schema-driven operations](#schema-driven-operations) and any code you write by hand need a way to reference "the full shape of a `User`". They are simply never used to deserialize a hand-written operation's trimmed response. A field that schema-driven operations never select (it needs an argument, or leads back to its own type) is nullable, whatever the schema says.
 
 ## Enums
 

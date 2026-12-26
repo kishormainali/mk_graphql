@@ -17,7 +17,8 @@ typedef TokenHeaderCallback =
 /// Receives a plain [GraphQLClient] (no auth link attached) that can be used
 /// to perform the refresh request via its normal typed API (e.g. `refreshClient.future(...)`).
 /// Should return new headers to use (e.g. `{'Authorization': 'Bearer <newToken>'}`),
-/// or return null / throw to trigger token revocation.
+/// or return null / throw to trigger token revocation. See [RefreshCallback] for
+/// the errors that keep the session instead.
 typedef OnRefreshCallback =
     FutureOr<Map<String, String>?> Function(GraphQLClient refreshClient);
 
@@ -100,6 +101,12 @@ typedef IsUnauthorizedCallback =
 /// this at all) — and returns the new [TokenPair] to persist, or null/throws
 /// to revoke. Receives a plain [GraphQLClient] (no auth link attached) to run
 /// the refresh request via its normal typed API.
+///
+/// Throwing because the server gave no answer keeps the session: a
+/// `NetworkException`, `TimeoutException` or `CertificateException` of this
+/// package, an `AppServerException` with the code 502, 503 or 504 (requests
+/// through the given client throw these), or a `DioException` of that kind.
+/// Throw a `NetworkException` when using another HTTP client.
 ///
 /// Pass this to `GraphQLClient(refreshCallback: ...)` — the sole source of
 /// truth for refresh — to let the client manage token storage and the

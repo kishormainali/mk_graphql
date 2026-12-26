@@ -1,3 +1,16 @@
+## 1.8.0
+
+- **Behavior change**: `watchQuery` streams also emit when a *different* query's response changes an entity they show, as they already did for mutations. Nothing is emitted when the watched data is unchanged.
+- **Behavior change**: evicting a query (`evict`, `invalidateQueries`, `cacheTime`) also frees the entities no cached query references any more, in memory and in the `HiveCache` box. Records stored with `writeFragment` are kept; entities known only from a mutation or subscription result are not. Unreferenced records already in an existing box are kept, since they may be fragments: `clear()` removes them.
+- **Fix**: an optimistic response's nested entities were written to the real cache and stayed there after the request failed or finished. They now live only in the optimistic layer. `watchQuery` streams showing one of those entities emit when the layer is added and again when it is removed.
+- **Fix**: `HiveCache.open` threw `StackOverflowError` when persisted entities referred back to each other. Such queries read as a cache miss.
+- **Fix**: after reopening a `HiveCache`, entities nested in a plain object (e.g. `users { nodes { ... } }`) came back as unresolved references.
+- **Fix**: a query evicted while `HiveCache` was still saving could stay on disk and come back after a restart. Saves now run one at a time, and `HiveCache.close()` waits for them.
+- **Fix**: two queries selecting different fields of the same embedded object (same `__typename`, no id) no longer drop each other's fields.
+- **Fix**: a token refresh that gets no answer from the server no longer logs the user out. Being offline, a timeout, a rejected TLS certificate (a captive portal) or a server that is down (HTTP 502, 503 or 504) used to revoke the session like a rejected refresh token. The session is now kept, the failed requests throw the `NetworkException`, `TimeoutException`, `CertificateException` or `AppServerException`, and the next request refreshes again. `null`, any other error and a `refreshTimeout` that runs out still revoke. A `refreshCallback` that uses an HTTP client other than Dio should throw `NetworkException` when it cannot reach the server.
+- **Fix**: a new WebSocket subscription no longer waits forever when the token cannot be refreshed while the socket is open; it is sent on the open socket.
+- **Perf**: release builds no longer format request and response logs that are never printed.
+
 ## 1.7.1
 
 - **Dependencies**: raised the minimum `hive_ce` to 2.25.0 and `token_storage` to 1.2.2; no API changes.

@@ -195,6 +195,8 @@ class _Validator {
 
   void _fragment(FragmentDefinitionNode fragment) {
     final on = fragment.typeCondition.on.name.value;
+    // As in [_field]: introspection types are trusted.
+    if (on.startsWith('__')) return;
     if (!_types.containsKey(on)) {
       _report(
         'Fragment "${fragment.name.value}" is on unknown type "$on".',

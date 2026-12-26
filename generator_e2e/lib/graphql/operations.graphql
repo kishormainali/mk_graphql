@@ -1,0 +1,19 @@
+fragment UserBits on User { id name role }
+
+query FindUser($by: UserBy!, $withPosts: Boolean = false) {
+  user(by: $by) { ...UserBits joined posts @include(if: $withPosts) { title } }
+}
+
+query FindNode($id: ID!) {
+  node(id: $id) { id ... on Named { name } ... on Post { title } }
+}
+
+query AllOwners { owners }
+
+query Types { __schema { types { ...TypeName } } }
+
+fragment TypeName on __Type { kind name }
+
+mutation SaveUser($input: UserInput!) { save(input: $input) { ...UserBits } }
+
+mutation RenameUser($id: ID!, $name: String) { rename(id: $id, name: $name) { id } }

@@ -12,20 +12,19 @@ class InlineFragmentTypes {
   InlineFragmentTypes({
     required this.objectTypes,
     required this.interfaceTypes,
+    required this.roots,
   });
 
   final Map<String, ObjectTypeDefinitionNode> objectTypes;
   final Map<String, InterfaceTypeDefinitionNode> interfaceTypes;
+  final Map<OperationType, String> roots;
 
   OperationDefinitionNode operation(OperationDefinitionNode node) {
-    final root = switch (node.type) {
-      OperationType.mutation => 'Mutation',
-      OperationType.subscription => 'Subscription',
-      _ => 'Query',
-    };
+    final root = roots[node.type];
     return OperationDefinitionNode(
       type: node.type,
-      name: node.name,
+      // The request names its operation, so the document must too.
+      name: node.name ?? const NameNode(value: 'AnonymousOperation'),
       variableDefinitions: node.variableDefinitions,
       directives: node.directives,
       selectionSet: _set(

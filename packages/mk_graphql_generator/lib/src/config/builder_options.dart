@@ -30,9 +30,14 @@ class MkGraphQLConfig {
   final bool freezedPatterns;
 
   /// The `Query`/`Mutation`/`Subscription` fields to generate requests, client
-  /// methods and `{Type}Model` classes for. Null (the default) means all of
-  /// them; an empty set means none.
+  /// methods and `{Type}Model` classes for. Null means all of them; an empty
+  /// set (the default) means none.
   final Set<String>? schemaOperations;
+
+  /// Whether every schema type gets a `{Type}Model` class, even those no field
+  /// in [schemaOperations] reaches. True by default and for
+  /// `schema_operations: models`.
+  final bool schemaModels;
 
   /// How many object levels deep a selection generated from the schema goes
   /// (schema requests, and operation fields written without a selection).
@@ -48,7 +53,8 @@ class MkGraphQLConfig {
     this.scalars = const {},
     this.validate = ValidationMode.error,
     this.freezedPatterns = false,
-    this.schemaOperations,
+    this.schemaOperations = const {},
+    this.schemaModels = true,
     this.maxSelectionDepth = defaultMaxSelectionDepth,
   });
 
@@ -121,6 +127,13 @@ class MkGraphQLConfig {
       );
     }
 
+    // 7. Schema-wide operations and models (defaults to models only)
+    final rawOperations = cfg['schema_operations'] ??
+        cfg['schemaOperations'] ??
+        _schemaModelsOnly;
+    final modelsOnly = rawOperations is String &&
+        rawOperations.trim().toLowerCase() == _schemaModelsOnly;
+
     return MkGraphQLConfig(
       schemaPath: schemaPath,
       sharedDir: sharedDir,
@@ -128,9 +141,9 @@ class MkGraphQLConfig {
       scalars: Map.unmodifiable(scalars),
       validate: _parseValidate(cfg['validate']),
       freezedPatterns: rawPatterns == true,
-      schemaOperations: _parseSchemaOperations(
-        cfg['schema_operations'] ?? cfg['schemaOperations'],
-      ),
+      schemaOperations:
+          modelsOnly ? const {} : _parseSchemaOperations(rawOperations),
+      schemaModels: modelsOnly,
       maxSelectionDepth: rawDepth as int? ?? defaultMaxSelectionDepth,
     );
   }
@@ -152,11 +165,13 @@ class MkGraphQLConfig {
     );
   }
 
-  /// `all` (default), `none` or a list of root field names; a boolean means
-  /// all/none. Returns null for all of them. Anything else throws.
-  static Set<String>? _parseSchemaOperations(Object? raw) {
-    if (raw == null || raw == true) return null;
+  static const _schemaModelsOnly = 'models';
+
+  /// `all`, `none` or a list of root field names; a boolean means all/none.
+  /// Returns null for all of them. Anything else throws.
+  static Set<String>? _parseSchemaOperations(Object raw) {
     if (raw == false) return const {};
+    if (raw == true) return null;
     if (raw is String) {
       final text = raw.trim().toLowerCase();
       if (text == 'all') return null;
@@ -168,8 +183,8 @@ class MkGraphQLConfig {
     throw ArgumentError.value(
       raw,
       'schema_operations',
-      'mk_graphql_generator: `schema_operations` must be all, none or a list '
-          'of Query/Mutation/Subscription field names',
+      'mk_graphql_generator: `schema_operations` must be models, all, none or '
+          'a list of Query/Mutation/Subscription field names',
     );
   }
 

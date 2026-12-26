@@ -1686,6 +1686,183 @@ void main() {
   });
 
   group('AuthLink', () {
+    group('a refresh that gets no answer from the server', () {
+      late bool offline;
+      late dio.DioExceptionType failure;
+      late int revokes;
+      late dio.Dio dioInstance;
+
+      dio.ResponseBody json(int status, Object body) =>
+          dio.ResponseBody.fromString(
+            jsonEncode(body),
+            status,
+            headers: {
+              'content-type': ['application/json'],
+            },
+          );
+      dio.ResponseBody rejected() => json(401, {
+        'errors': [
+          {
+            'message': 'Unauthenticated',
+            'extensions': {'code': 'UNAUTHENTICATED'},
+          },
+        ],
+      });
+
+      setUp(() async {
+        await _seedTokenStorage(
+          accessToken: 'old-access',
+          refreshToken: 'old-refresh',
+        );
+        offline = true;
+        failure = dio.DioExceptionType.connectionError;
+        revokes = 0;
+        GraphQLClient.registerRevokeTokenListener(() => revokes++);
+        addTearDown(GraphQLClient.clearRevokeTokenListeners);
+        // Rejects the old access token. The refresh request is the one without
+        // an Authorization header; it fails for as long as `offline` is true.
+        dioInstance = dio.Dio()
+          ..httpClientAdapter = _MockUploadAdapter((options) {
+            final auth = options.headers['Authorization'];
+            if (auth == 'Bearer old-access') return rejected();
+            if (auth == null && offline) {
+              throw dio.DioException(requestOptions: options, type: failure);
+            }
+            return json(200, {
+              'data': {'id': '1', 'name': 'Ada'},
+            });
+          });
+      });
+
+      GraphQLClient client({
+        RefreshCallback? refreshCallback,
+        IsTokenExpiredCallback? isTokenExpired,
+      }) => GraphQLClient(
+        url: 'https://example.com/graphql',
+        dio: dioInstance,
+        addTypename: false,
+        isTokenExpired: isTokenExpired,
+        refreshCallback:
+            refreshCallback ??
+            (refreshClient, _) async {
+              await refreshClient.future(_TestReq(const _TestVars('refresh')));
+              return TokenPair(
+                accessToken: 'new-access',
+                refreshToken: 'new-refresh',
+              );
+            },
+      );
+      final request = _TestReq(const _TestVars('1'));
+
+      for (final (type, error) in [
+        (dio.DioExceptionType.connectionError, isA<NetworkException>()),
+        (dio.DioExceptionType.connectionTimeout, isA<TimeoutException>()),
+        (dio.DioExceptionType.receiveTimeout, isA<TimeoutException>()),
+        (dio.DioExceptionType.badCertificate, isA<CertificateException>()),
+      ]) {
+        test('keeps the session (${type.name})', () async {
+          failure = type;
+          final api = client();
+
+          await expectLater(api.future(request), throwsA(error));
+          expect(revokes, 0);
+          expect((await TokenStorage.i.token)?.refreshToken, 'old-refresh');
+
+          // Back online, the next request refreshes as if nothing happened.
+          offline = false;
+          expect((await api.future(request)).name, 'Ada');
+          expect((await TokenStorage.i.token)?.accessToken, 'new-access');
+        });
+      }
+
+      test(
+        'keeps the session when requests wait for the same refresh',
+        () async {
+          final api = client();
+          final results = await Future.wait([
+            for (var i = 0; i < 3; i++)
+              api
+                  .future(_TestReq(_TestVars('$i')))
+                  .then<Object>((data) => data, onError: (Object e) => e),
+          ]);
+
+          expect(results, everyElement(isA<NetworkException>()));
+          expect(revokes, 0);
+          expect(await TokenStorage.i.hasToken, isTrue);
+        },
+      );
+
+      test(
+        'keeps the session when the token is refreshed ahead of time',
+        () async {
+          final api = client(isTokenExpired: () => true);
+
+          await expectLater(
+            api.future(request),
+            throwsA(isA<NetworkException>()),
+          );
+          expect(revokes, 0);
+          expect(await TokenStorage.i.hasToken, isTrue);
+        },
+      );
+
+      test('keeps the session when the callback uses its own Dio', () async {
+        final api = client(
+          refreshCallback: (_, _) => throw dio.DioException(
+            requestOptions: dio.RequestOptions(path: '/refresh'),
+            type: dio.DioExceptionType.connectionTimeout,
+          ),
+        );
+
+        await expectLater(
+          api.future(request),
+          throwsA(isA<TimeoutException>()),
+        );
+        expect(revokes, 0);
+        expect(await TokenStorage.i.hasToken, isTrue);
+      });
+
+      for (final (status, keeps) in [
+        (502, true),
+        (503, true),
+        (504, true),
+        // Many servers answer 500 to a refresh token they can't read.
+        (500, false),
+        (400, false),
+      ]) {
+        test(
+          '${keeps ? 'keeps' : 'revokes'} the session on HTTP $status',
+          () async {
+            dioInstance.httpClientAdapter = _MockUploadAdapter(
+              (options) => options.headers['Authorization'] == null
+                  ? dio.ResponseBody.fromString('<html></html>', status)
+                  : rejected(),
+            );
+
+            await expectLater(
+              client().future(request),
+              throwsA(
+                keeps ? isA<AppServerException>() : isA<RevokeTokenException>(),
+              ),
+            );
+            expect(revokes, keeps ? 0 : 1);
+            expect(await TokenStorage.i.hasToken, keeps);
+          },
+        );
+      }
+
+      test('still revokes when the server rejects the refresh', () async {
+        dioInstance.httpClientAdapter = _MockUploadAdapter((_) => rejected());
+
+        await expectLater(
+          client().future(request),
+          throwsA(isA<RevokeTokenException>()),
+        );
+        expect(revokes, 1);
+        expect(await TokenStorage.i.hasToken, isFalse);
+      });
+    });
+
     test('triggers revoke token listeners when refresh fails', () async {
       bool listenerCalled = false;
       GraphQLClient.registerRevokeTokenListener(() => listenerCalled = true);

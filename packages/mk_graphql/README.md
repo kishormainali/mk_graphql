@@ -89,7 +89,7 @@ final client = GraphQLClient(
 );
 ```
 
-`refreshCallback` is the single source of truth for refresh — it receives the currently stored refresh token (always non-null: with nothing stored yet, the client revokes immediately without calling it) and a plain `GraphQLClient` (no auth link attached) to run the refresh request via its normal typed API. Return the new `TokenPair` to persist, or `null`/throw to revoke — `AuthLink.registerRevokeTokenListener(...)` fires either way so you can navigate to a login screen.
+`refreshCallback` is the single source of truth for refresh — it receives the currently stored refresh token (always non-null: with nothing stored yet, the client revokes immediately without calling it) and a plain `GraphQLClient` (no auth link attached) to run the refresh request via its normal typed API. Return the new `TokenPair` to persist, or `null`/throw to revoke — `AuthLink.registerRevokeTokenListener(...)` fires either way so you can navigate to a login screen. If the refresh gets no answer from the server (offline, a timeout, HTTP 502–504), the session is kept and the request throws that error instead.
 
 A successful refresh is written with `TokenStorage.i.updateToken(...)`, which is **silent**: `TokenStorage.i.setTokenListener(...)` only fires on `saveToken` (login, with the new `TokenPair`) and `clearToken` (logout/revoke, with `null`), so a refresh never rebuilds app routing. `TokenPair` carries `createdAt` (session start, kept across refreshes) and `updatedAt` (last refresh). Full details in [Authentication & Token Storage](../../docs/mk_graphql/authentication.md).
 
@@ -230,11 +230,11 @@ Pipe `paginator.stream` directly into BLoC state without manual subscriptions:
 
 ```dart
 class AnimeListBloc extends Bloc<AnimeListEvent, AnimeListState> {
-  final GraphQLPaginator _paginator;
+  final GraphQLPaginator<GetAnimePageModel, GetAnimePageVars, GetAnimePagePageMediaModel> _paginator;
 
   AnimeListBloc(this._paginator) : super(const AnimeListState()) {
     on<AnimeListStarted>((event, emit) async {
-      await emit.forEach<PaginationState<MediaPartialModel>>(
+      await emit.forEach<PaginationState<GetAnimePagePageMediaModel>>(
         _paginator.stream,
         onData: (pState) => state.copyWith(
           items: pState.items,

@@ -44,6 +44,7 @@ Future<Map<String, String>> _files(
   Set<String>? schemaOperations, {
   String path = _schemaPath,
   String content = _schema,
+  bool schemaModels = false,
 }) async =>
     (await GeneratorOrchestrator.generateForGraphQLFile(
       content: content,
@@ -51,6 +52,7 @@ Future<Map<String, String>> _files(
       schemaPath: _schemaPath,
       schemaContent: path == _schemaPath ? null : _schema,
       schemaOperations: schemaOperations,
+      schemaModels: schemaModels,
       useCache: false,
     ))
         .files;
@@ -79,14 +81,41 @@ Future<String> _featureLibrary(Set<String>? schemaOperations) async =>
 
 void main() {
   group('schema_operations: all', () {
-    test('is the default and covers every root field and type', () async {
+    test('covers every root field and type', () async {
       final files = await _files(null);
 
       expect(_classes(files[_library]),
           containsAll(['UserReq', 'DropReq', 'TicksReq', 'OtherData']));
       expect(_classes(files[_models]),
           containsAll(['OtherModel', 'DroppedModel', 'ActorModel']));
-      expect(await _featureLibrary(null), contains('models/models.dart'));
+    });
+  });
+
+  group('schema_operations: models', () {
+    test('emits every input, enum and model but no operations', () async {
+      final files = await _files(const {}, schemaModels: true);
+      final all = await _files(null);
+
+      expect(files[_models], all[_models]);
+      expect(files['generated/inputs/inputs.dart'],
+          all['generated/inputs/inputs.dart']);
+      expect(files['generated/enums/enums.dart'],
+          all['generated/enums/enums.dart']);
+      expect(_classes(files[_library]), isEmpty);
+      expect(files[_library], isNot(contains('extension ')));
+      expect(files[_library], contains("export 'models/models.dart'"));
+    });
+
+    test('keeps your own operations', () async {
+      final library = (await _files(
+        const {},
+        path: 'lib/ops.graphql',
+        content: 'query Mine { user { name } }',
+        schemaModels: true,
+      ))['generated/ops.gql.dart']!;
+
+      expect(library, contains('class MineReq'));
+      expect(_hasMethod(library, 'mine'), isTrue);
     });
   });
 
@@ -110,10 +139,9 @@ void main() {
       expect(files[_library], contains("export 'inputs/inputs.dart';"));
     });
 
-    test('stops operation libraries exporting the models', () async {
+    test('keeps operation libraries', () async {
       final library = await _featureLibrary(const {});
 
-      expect(library, isNot(contains('models/models.dart')));
       expect(library, contains('class MineReq'));
       expect(library, contains('enums/enums.dart'));
     });
@@ -183,11 +211,6 @@ void main() {
           isNot(contains('models/models.dart')));
     });
 
-    test('exports the models from operation libraries when there are some',
-        () async {
-      expect(await _featureLibrary({'user'}), contains('models/models.dart'));
-    });
-
     test('fails the schema build on a name no root field has', () async {
       await expectLater(
         _files({'user', 'usr'}),
@@ -205,19 +228,35 @@ void main() {
     });
   });
 
+  test('operation libraries never refer to the schema-wide models', () async {
+    // It would make freezed redo every
+    // operation whenever any type changes.
+    for (final operations in [
+      null,
+      const <String>{},
+      {'user'},
+    ]) {
+      expect(await _featureLibrary(operations),
+          isNot(contains('models/models.dart')));
+    }
+  });
+
   test('schema_operations is part of the cache key', () {
-    String key(Set<String>? schemaOperations) => GeneratorCache.computeKey(
+    String key(Set<String>? schemaOperations, {bool models = false}) =>
+        GeneratorCache.computeKey(
           inputPath: 'lib/a.graphql',
           content: 'query A { a }',
           schemaOperations: schemaOperations,
+          schemaModels: models,
         );
 
     expect({
       key(null),
       key(const {}),
+      key(const {}, models: true),
       key({'a'}),
       key({'b'})
-    }, hasLength(4));
+    }, hasLength(5));
     expect(key({'a', 'b'}), key({'b', 'a'}));
   });
 
@@ -228,8 +267,23 @@ void main() {
           autoDetectedSchemaPath: _schemaPath,
         ).schemaOperations;
 
-    test('defaults to all', () {
-      expect(parse({}), isNull);
+    test('defaults to models only', () {
+      bool models(Map<String, dynamic> options) => MkGraphQLConfig.fromOptions(
+            BuilderOptions(options),
+            autoDetectedSchemaPath: _schemaPath,
+          ).schemaModels;
+
+      expect(parse({}), isEmpty);
+      expect(models({}), isTrue);
+      expect(parse({'schema_operations': 'models'}), isEmpty);
+      expect(models({'schema_operations': 'models'}), isTrue);
+      expect(models({'schema_operations': 'none'}), isFalse);
+      expect(models({'schema_operations': false}), isFalse);
+      expect(
+          models({
+            'schema_operations': ['user'],
+          }),
+          isFalse);
     });
 
     test('accepts all, none and booleans', () {

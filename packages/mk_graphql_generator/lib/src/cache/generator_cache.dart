@@ -8,7 +8,7 @@ import '../parser/schema_memo.dart';
 /// Cache manager for GraphQL code generation to avoid re-generating
 /// unchanged operations and schemas.
 class GeneratorCache {
-  static const String version = 'v21';
+  static const String version = 'v27';
   static String cacheDir = p.join('.dart_tool', 'mk_graphql_cache');
 
   /// Caps the in-memory map so a long-running `build_runner watch` session
@@ -38,6 +38,7 @@ class GeneratorCache {
     Map<String, String> customScalars = const {},
     bool freezedPatterns = false,
     Set<String>? schemaOperations,
+    bool schemaModels = false,
     int maxSelectionDepth = 6,
   }) {
     final scalarsKey = customScalars.entries
@@ -59,6 +60,7 @@ class GeneratorCache {
       schemaOperations == null
           ? 'all'
           : '[${(schemaOperations.toList()..sort()).join(',')}]',
+      '$schemaModels',
       '$maxSelectionDepth',
     ].join('::');
 

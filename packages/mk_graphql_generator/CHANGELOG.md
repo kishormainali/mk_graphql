@@ -1,3 +1,29 @@
+## 3.0.0
+
+- **Breaking**: the schema's own `Query`/`Mutation`/`Subscription` fields no longer get client methods (`client.{field}(...)`) or `Req`/`Vars`/`Data` classes by default; write the operations you need in your own `.graphql`/`.gql` files. `schema_operations` now defaults to the new value `models`, which still generates every enum, input and `{Type}Model` class. To keep the old output, set `schema_operations: all` in `build.yaml`, or list just the fields you use (`schema_operations: [user, rename]`). Everything generated from your operation files is unchanged, as are `all`, `none` and lists.
+- **Breaking**: an operation library (`generated/{file}.gql.dart`) no longer re-exports the schema-wide models, which it never used; it still re-exports enums and inputs. Code that got a `{Type}Model` through it must import the schema library (`schema.gql.dart`) instead.
+- **Perf**: because of that, changing a type in the schema no longer makes freezed and json_serializable redo every operation file, only those whose output changes.
+- **Breaking**: in `{Type}Model` classes, a field that schema operations can't select is now nullable: one with a required argument, one that leads back to its own type (`User.posts` / `Post.author`), or one deeper than `max_selection_depth`. They were `required`, so parsing threw.
+- **Breaking**: an object type whose name ends in `Model` gets a model like any other (`CarModel` → `CarModelModel`); code referred to a class that didn't exist.
+- **Feature**: GraphQL features that were ignored or generated broken code:
+  - `extend type`/`interface`/`union`/`enum`/`input`/`schema` are merged into what they extend.
+  - `schema { query: RootQuery }`: root types can have any name, and a type merely called `Subscription` is an ordinary one.
+  - `... on SomeInterface` inside a selection on another interface or a union. Its fields were silently dropped.
+  - `@oneOf` inputs assert that exactly one field is set.
+  - Descriptions become doc comments, and `@deprecated` becomes `@Deprecated`, on enums, inputs, models and operation results.
+  - `__schema` and `__type` selections are typed.
+- **Feature**: send an explicit `null`. Inputs, `Vars` classes and client methods with optional fields take `explicitNulls`, a set of the fields to send as `null`: `client.updateUser(id: '1', explicitNulls: {UpdateUserVarsNullable.avatar})`, or `{.avatar}` with Dart 3.10 or later. Other unset fields are still left out, and existing calls are unaffected.
+- **Fix**: `Upload` works. Generated code named a class (`MultipartFile`) it had no import for; it now uses `Upload`, the same class as exported by `mk_graphql`, also in inputs and lists. Files inside input objects are found and sent.
+- **Fix**: default values: lists of enums, `$` in strings, a single value for a list and numeric IDs compile. A variable, argument or input field whose default Dart can't express (a date, an input object) is optional and left to the server; a non-null one was `required`.
+- **Fix**: names that aren't usable in Dart: fields called `hashCode`, `toString`, `runtimeType`, `copyWith` or `toJson`, enum values `index` and `values`, names starting with a digit after `_`, operations named like a keyword or a `GraphQLClient` member, and `$headers`/`$fetchPolicy`-style variables get a `g` prefix. Names that differ only in case or underscores (`id`, `_id`) are numbered.
+- **Fix**: a lone fragment on one member of a union or interface (`node { ...UserBits }`) no longer types every result as that member.
+- **Fix**: schema operations (`schema_operations: all` or a list): a union or interface field inside one of its own members (`User.related: Node`) now selects that member's required fields too; such a result threw while parsing. Queries on schemas with many such fields get longer; lower `max_selection_depth` or list only the fields you use if they get too long.
+- **Fix**: selections generated from the schema (schema operations, and operation fields written without a selection): when members of a union or interface have a field of the same name but different types (`User.name: String!`, `Org.name: String`), servers rejected the query. All but the first are now selected under an alias. `{Type}Model` classes read it back, so `OrgModel.name` is unchanged; the classes of an operation without a selection have it as `nameOrg`.
+- **Fix**: schema operations: a root field with the same name on two root types (`Query.messages` and `Subscription.messages`) declared the same classes twice. The later one is now named after its operation: `client.messagesSubscription()`, `MessagesSubscriptionReq`.
+- **Fix**: block string arguments no longer end the generated string early, and an unnamed operation is named in the document it sends.
+- **Perf**: classes are formatted in parallel, so large libraries take about half the time (a 30-type schema with all operations: 90 → 48 ms; 20 operations: 33 → 18 ms).
+- **Docs**: the configuration guide used a builder key build_runner doesn't know (`mk_graphql_generator:`), so every option set under it was ignored with a warning. If you copied it, change the key to `mk_graphql_generator:mk_graphql_builder:`; your options then take effect. The docs also no longer describe `{Type}PartialModel` classes, which are not generated.
+
 ## 2.1.1
 
 - **Dependencies**: raised the minimum `code_builder` to 4.13.0 and `dart_style` to 3.1.14; generated output is unchanged.

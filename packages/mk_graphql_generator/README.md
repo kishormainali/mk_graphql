@@ -14,8 +14,8 @@ An ultra-fast, intelligent `build_runner` code generator for [`mk_graphql`](http
 - ⚡ **Lightning-Fast Generation**: One library per `.graphql` file, two-tier caching (memory + disk), and `watch` support.
 - ❄️ **Modern Freezed Models**: Generates `@freezed` models and `@JsonSerializable` classes for all operations, inputs, and schema models.
 - 🎯 **Direct GraphQLClient Extensions**: Generates typed methods on `GraphQLClient` (e.g. `client.getUser(...)`, `client.getUserStream(...)`, and `client.refetchGetUser(...)`).
-- 🧩 **Shared vs. Partial Models**: Schema models (`{Type}Model`) are strictly non-nullable; queries selecting partial fields generate operation-scoped `{Type}PartialModel` classes.
-- 🔤 **Dart Reserved Keyword Mapping**: Automatically renames reserved keywords (e.g. `default`, `class`, `is`, `native`, `switch`) to `g{Keyword}` with exact wire `@JsonKey(name: raw)`.
+- 🧩 **Operation-Scoped Models**: Each selection gets its own class with exactly the fields you asked for (e.g. `GetCountriesCountriesModel`), nullable only where the schema or an `@include`/`@skip` says so.
+- 🔤 **Dart Reserved Keyword Mapping**: Automatically renames reserved keywords (e.g. `default`, `class`, `is`, `switch`) to `g{Keyword}` with exact wire `@JsonKey(name: raw)`.
 - 🎛️ **Conditional Directives**: Supports `@include` and `@skip` by generating conditional fields as nullable in response models.
 - 🛑 **Dio CancelToken Support**: Generated requests and client extensions natively accept `CancelToken? cancelToken`.
 - 📁 **GraphQL Multipart Uploads**: Built-in mapping of `Upload` scalar to `MultipartFile`.
@@ -67,7 +67,7 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  mk_graphql_generator: ^2.1.0
+  mk_graphql_generator: ^3.0.0
   build_runner: ^2.16.0
   freezed: ^4.0.1
   json_serializable: ^6.14.1
@@ -158,7 +158,7 @@ targets:
           # Path to schema (defaults to auto-detecting schema.graphql under lib/)
           schema_path: lib/graphql/schema.graphql
           
-          # Directory for shared models, inputs, and enums (default: lib/shared/generated)
+          # Directory for shared models, inputs, and enums (default: generated/ beside the schema)
           shared_dir: lib/shared/generated
           
           # Enable disk + memory generation caching (default: true)
@@ -176,10 +176,15 @@ targets:
           # They add much generated code; `switch` and `copyWith` work without them.
           freezed_patterns: false
 
-          # Which Query/Mutation/Subscription fields get schema-wide requests,
-          # client methods and {Type}Model classes: all (default), none, or a
-          # list such as [user, rename]. Operation files are unaffected.
-          schema_operations: all
+          # What to generate for the schema itself, besides enums and inputs:
+          #   models - {Type}Model classes only (default)
+          #   all    - also requests and client methods for every Query,
+          #            Mutation and Subscription field
+          #   none   - nothing more
+          #   a list such as [user, rename] - requests and client methods for
+          #            those fields, and the models they need
+          # Operation files are unaffected.
+          schema_operations: models
           
           # How deep selections generated from the schema go (default 6).
           # Raise it for deeply nested types; dense schemas grow fast.
@@ -249,11 +254,11 @@ final data2 = await client.future(req);
 
 ## 🧩 Advanced Codegen Features
 
-### Partial Models (`{Type}PartialModel`)
-When a query selects only a partial subset of fields from a schema type, `mk_graphql_generator` generates an operation-scoped partial model named `{Type}PartialModel` (e.g. `CountryPartialModel`). If the query requests all required fields, it uses the shared schema model `{Type}Model`.
+### Response Models Are Scoped to Each Operation
+Every selection gets its own class, named by its path from the operation and holding exactly the fields you selected: `query GetCountries { countries { name } }` gives `GetCountriesModel` and `GetCountriesCountriesModel`. They never reuse the schema-wide `{Type}Model` classes. To share one class between operations in a file, spread a named fragment.
 
 ### Reserved Keywords (`g{Keyword}`)
-GraphQL fields or arguments that match Dart reserved keywords (such as `default`, `class`, `is`, `native`, `switch`) are safely transformed to `g{Keyword}` in Dart with `@JsonKey(name: 'raw_name')`, avoiding syntax conflicts:
+GraphQL fields or arguments that match Dart reserved keywords (such as `default`, `class`, `is`, `switch`) are safely transformed to `g{Keyword}` in Dart with `@JsonKey(name: 'raw_name')`, avoiding syntax conflicts:
 ```dart
 @JsonKey(name: 'default') final bool? gDefault;
 ```

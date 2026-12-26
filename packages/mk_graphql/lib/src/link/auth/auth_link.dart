@@ -42,7 +42,8 @@ class RefreshCoordinator {
 /// If the server responds with an unauthorized error and [onTokenRefresh] is
 /// provided, it will attempt to refresh the token via [_refreshClient] and retry
 /// the request once. If the refresh fails, [onRevokeToken] and all registered
-/// [_revokeTokenListeners] are called.
+/// [_revokeTokenListeners] are called. If the server could not be reached, the
+/// session is kept and the request fails with that error instead.
 ///
 /// Optionally provide [isTokenExpired] to proactively refresh the token before
 /// sending the request.
@@ -375,6 +376,15 @@ class AuthLink extends Link {
       }
       completer.complete(newHeaders);
     } catch (exception, stackTrace) {
+      final unanswered = _asUnanswered(exception, stackTrace);
+      if (unanswered != null) {
+        Logger.w(
+          'No answer to the token refresh — keeping the session.',
+          tag: 'AuthLink',
+        );
+        completer.completeError(unanswered, stackTrace);
+        return;
+      }
       Logger.e(
         'Failed to refresh access token — revoking.',
         error: exception,
@@ -394,6 +404,25 @@ class AuthLink extends Link {
     } finally {
       _coordinator.ongoing = null;
     }
+  }
+
+  /// [error] as a [GraphQLException] if it means the refresh got no answer from
+  /// the server (offline, a timeout, a captive portal, a gateway answering for
+  /// a server that is down), else `null`. That says nothing about the session,
+  /// so it must not revoke it. [refreshTimeout] is not one of these: running
+  /// out of it revokes, as documented there. Nor is HTTP 500, which many
+  /// servers answer to a refresh token they can't read.
+  static GraphQLException? _asUnanswered(Object error, StackTrace stackTrace) {
+    final mapped = GraphQLExceptionExtension.fromLinkException(
+      error is DioException ? classifyDioException(error, stackTrace) : error,
+    );
+    return switch (mapped) {
+      NetworkException() ||
+      TimeoutException() ||
+      CertificateException() ||
+      AppServerException(code: 502 || 503 || 504) => mapped,
+      _ => null,
+    };
   }
 
   void _handleRevokeToken() {

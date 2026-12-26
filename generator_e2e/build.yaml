@@ -1,0 +1,10 @@
+targets:
+  $default:
+    builders:
+      mk_graphql_generator:mk_graphql_builder:
+        options:
+          schema_path: lib/graphql/schema.graphql
+          # The generator's own changes aren't part of the cache key.
+          cache: false
+          schema_operations: all
+          max_selection_depth: 3

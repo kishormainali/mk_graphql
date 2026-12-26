@@ -2,24 +2,20 @@ import 'package:gql/ast.dart';
 
 import 'graphql_parser.dart';
 
-const _rootNames = {'Query', 'Mutation', 'Subscription'};
-
 /// The part of a schema that requests, client methods and `{Type}Model`
 /// classes are generated for, as chosen by the `schema_operations` option.
-///
-/// The schema file decides what to write from this, and operation files
-/// whether there are models to export, so both must build it the same way.
 class SchemaSelection {
   SchemaSelection._({
     required this.objectTypes,
     required this.modelObjects,
     required this.unions,
     required this.interfaces,
+    required this.rootNames,
     this.unknownFields = const {},
   });
 
-  /// Every object type of the schema, with `Query`, `Mutation` and
-  /// `Subscription` holding only the chosen fields.
+  /// Every object type of the schema, with the root types (`Query`,
+  /// `Mutation` and `Subscription`) holding only the chosen fields.
   final List<ObjectTypeDefinitionNode> objectTypes;
 
   /// The object types to declare models for.
@@ -31,29 +27,36 @@ class SchemaSelection {
   /// The interfaces to declare models for.
   final List<InterfaceTypeDefinitionNode> interfaces;
 
+  /// The names of the root types.
+  final Set<String> rootNames;
+
   /// Chosen names that no root type has a field for.
   final Set<String> unknownFields;
 
   /// The names of the declared model classes' schema types.
   Iterable<String> get modelTypeNames => [
         for (final o in modelObjects)
-          if (!_rootNames.contains(o.name.value)) o.name.value,
+          if (!rootNames.contains(o.name.value)) o.name.value,
         for (final u in unions) u.name.value,
         for (final i in interfaces) i.name.value,
       ];
 
   /// Selects from [schema]: everything when [fields] is null, otherwise the
-  /// root fields named in it and every type their results can reach.
+  /// root fields named in it and every type their results can reach (every
+  /// type at all with [allModels]).
   factory SchemaSelection.of(
     ParsedGraphQLDocument schema,
-    Set<String>? fields,
-  ) {
+    Set<String>? fields, {
+    bool allModels = false,
+  }) {
+    final rootNames = schema.roots.values.toSet();
     if (fields == null) {
       return SchemaSelection._(
         objectTypes: schema.objectTypes,
         modelObjects: schema.objectTypes,
         unions: schema.unionTypes,
         interfaces: schema.interfaceTypes,
+        rootNames: rootNames,
       );
     }
 
@@ -65,7 +68,7 @@ class SchemaSelection {
     final pending = <String>[];
     final objectTypes = [
       for (final type in schema.objectTypes)
-        if (!_rootNames.contains(type.name.value))
+        if (!rootNames.contains(type.name.value))
           type
         else
           ObjectTypeDefinitionNode(
@@ -79,7 +82,7 @@ class SchemaSelection {
           ),
     ];
     for (final root in objectTypes) {
-      if (!_rootNames.contains(root.name.value)) continue;
+      if (!rootNames.contains(root.name.value)) continue;
       for (final field in root.fields) {
         found.add(field.name.value);
         pending.add(_namedType(field.type));
@@ -91,7 +94,7 @@ class SchemaSelection {
     final reached = <String>{};
     while (pending.isNotEmpty) {
       final name = pending.removeLast();
-      if (_rootNames.contains(name) || !reached.add(name)) continue;
+      if (rootNames.contains(name) || !reached.add(name)) continue;
       if (objects[name] case final object?) {
         pending.addAll(object.fields.map((f) => _namedType(f.type)));
       } else if (unions[name] case final union?) {
@@ -108,16 +111,17 @@ class SchemaSelection {
       objectTypes: objectTypes,
       modelObjects: [
         for (final o in schema.objectTypes)
-          if (reached.contains(o.name.value)) o,
+          if (allModels || reached.contains(o.name.value)) o,
       ],
       unions: [
         for (final u in schema.unionTypes)
-          if (reached.contains(u.name.value)) u,
+          if (allModels || reached.contains(u.name.value)) u,
       ],
       interfaces: [
         for (final i in schema.interfaceTypes)
-          if (reached.contains(i.name.value)) i,
+          if (allModels || reached.contains(i.name.value)) i,
       ],
+      rootNames: rootNames,
       unknownFields: fields.difference(found),
     );
   }

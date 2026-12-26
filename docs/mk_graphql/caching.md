@@ -65,7 +65,7 @@ Sequence:
 
 1. `cache.recordOptimistic(req, req.optimisticResponse)` runs immediately, and a `GraphQLResponse` with `source: ResponseSource.optimistic, loading: true` is emitted synchronously — any `watchQuery` observers see it right away.
 2. The real network request proceeds per the request's `FetchPolicy`.
-3. Once the network call settles (success *or* failure), `cache.removeOptimistic(req.requestId)` runs, clearing the temporary entry.
+3. Once the network call settles (success *or* failure), `cache.removeOptimistic(req.requestId)` runs, clearing everything the optimistic response wrote, including nested entities, and watchers that showed it are notified.
 
 `requestId` defaults to the request instance's identity hash, so distinct request *instances* get distinct optimistic slots even for the same operation+variables — pass an explicit `requestId` to `GraphQLRequest` if you need cross-instance coalescing.
 
@@ -79,7 +79,13 @@ Sequence:
 - Entity extraction depends on `__typename` being present in the response, which is why `TypenameLink` is enabled by default (`GraphQLClient(addTypename: true)`).
 - Provide a custom `keyGetter` to `InMemoryCache(keyGetter: ...)` if your schema's identity field isn't `id`/`_id`, or if you need composite keys.
 
-What it does *not* do: merge partial selections of the same entity into a superset (a record write replaces/merges shallowly at the top level via `RecordSource.set`, not a deep field-by-field reconciliation across differently-shaped selections), and it does not garbage-collect orphaned entity records — `evict(key)`/`clear()` are manual.
+Writes to the same record merge field by field. An embedded object without an id is merged the same way when both sides have the same `__typename`, so two queries can select different fields of it. Lists and JSON scalars are replaced.
+
+**Unused records are freed after an eviction.** Whenever something is evicted (`evict`, `invalidateQueries`, or `cacheTime` expiring), entity records that no cached query references are deleted, from disk too with `HiveCache`. Records you stored with `writeFragment` are kept until you `evict` them or `clear()` the cache. Entities that came only from a mutation or subscription result are not kept. Nothing is freed while nothing is evicted, so set `cacheTime` to bound a long-lived cache.
+
+Field arguments are not part of a record's field names: `posts(first: 10)` and `posts(first: 20)` on the same entity overwrite each other. Use an alias for one of them.
+
+**Circular data is not served from cache.** If cached entities refer back to each other (`User:1` → `User:2` → `User:1`), a query that reaches them reads as a cache miss.
 
 ## Stale-while-revalidate
 

@@ -22,7 +22,7 @@ dependencies:
 
 # Optional but recommended: generates GraphQLRequest classes from .graphql files
 dev_dependencies:
-  mk_graphql_generator: ^2.1.0
+  mk_graphql_generator: ^3.0.0
   build_runner: ^2.16.0
   freezed: ^4.0.1
   json_serializable: ^6.14.1
@@ -343,6 +343,7 @@ await TokenStorage.i.clearToken();
 2. On **refresh**, the client reads the stored refresh token and calls `refreshCallback(refreshClient, refreshToken)` once — concurrent failures share the same in-flight refresh.
 3. On success, `TokenStorage.i.updateToken(...)` runs (silent) and the failed requests are retried once with the new access token.
 4. If it returns `null`/throws, or no refresh token is stored, or the failure classified as revoke: `TokenStorage.i.clearToken()` runs (→ `setTokenListener` fires with `null`), `onRevokeToken` (if passed) is called, and every `GraphQLClient.registerRevokeTokenListener` listener fires. The real cause still reaches the caller as a thrown exception.
+5. If the refresh gets no answer from the server (offline, a timeout, a rejected TLS certificate, HTTP 502/503/504), the session is kept: the failed requests throw that `NetworkException`/`TimeoutException`/`CertificateException`/`AppServerException` and the next request refreshes again. Covers `refreshClient` and any `DioException`; a `refreshCallback` using another HTTP client must throw `NetworkException` itself when it cannot reach the server.
 
 `GraphQLClient(refreshTimeout: ...)` bounds how long a single `refreshCallback` call may take before it's treated as a failed refresh (same outcome as it throwing — the session is revoked). `null` (the default) waits indefinitely. Set this if your refresh endpoint can hang, so a stuck refresh doesn't block every request queued behind it forever.
 
@@ -351,7 +352,7 @@ await TokenStorage.i.clearToken();
 | Listener | Fires on | Not on |
 |---|---|---|
 | `TokenStorage.i.setTokenListener` | login (`saveToken`), logout/revoke (`clearToken`) | refresh |
-| `GraphQLClient.registerRevokeTokenListener` | revoke only (refresh failed, no refresh token, `AuthFailure.revoke`) | login, refresh, a manual `clearToken()` |
+| `GraphQLClient.registerRevokeTokenListener` | revoke only (refresh failed, no refresh token, `AuthFailure.revoke`) | login, refresh, a refresh without an answer (offline), a manual `clearToken()` |
 
 Use `setTokenListener` for "the auth state changed" and `registerRevokeTokenListener` for "the server ended my session". On an explicit logout, call `clearToken()` directly.
 
@@ -598,7 +599,7 @@ class CountriesListView extends StatefulWidget {
 }
 
 class _CountriesListViewState extends State<CountriesListView> {
-  late final GraphQLPaginator<GetCountriesModel, GetCountriesVars, CountryPartialModel> _paginator;
+  late final GraphQLPaginator<GetCountriesModel, GetCountriesVars, GetCountriesCountriesModel> _paginator;
   final _scrollController = ScrollController();
 
   @override
@@ -629,7 +630,7 @@ class _CountriesListViewState extends State<CountriesListView> {
 
   @override
   Widget build(BuildContext context) {
-    return StreamBuilder<PaginationState<CountryPartialModel>>(
+    return StreamBuilder<PaginationState<GetCountriesCountriesModel>>(
       stream: _paginator.stream,
       initialData: _paginator.state,
       builder: (context, snapshot) {
@@ -660,11 +661,11 @@ class _CountriesListViewState extends State<CountriesListView> {
 
 ```dart
 class AnimeListBloc extends Bloc<AnimeListEvent, AnimeListState> {
-  final GraphQLPaginator<GetAnimePageModel, GetAnimePageVars, MediaPartialModel> _paginator;
+  final GraphQLPaginator<GetAnimePageModel, GetAnimePageVars, GetAnimePagePageMediaModel> _paginator;
 
   AnimeListBloc(this._paginator) : super(const AnimeListState()) {
     on<AnimeListStarted>((event, emit) async {
-      await emit.forEach<PaginationState<MediaPartialModel>>(
+      await emit.forEach<PaginationState<GetAnimePagePageMediaModel>>(
         _paginator.stream,
         onData: (pState) => state.copyWith(
           items: pState.items,

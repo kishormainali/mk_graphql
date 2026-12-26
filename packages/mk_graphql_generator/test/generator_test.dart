@@ -628,7 +628,7 @@ void main() {
       );
 
       final varContent = bundle.files['generated/upload.gql.dart']!;
-      expect(varContent, contains('required MultipartFile file'));
+      expect(varContent, contains('required Upload file'));
     });
 
     test('generates CancelToken? in client extensions and schema utilities',
@@ -764,7 +764,6 @@ void main() {
 
       final barrelFile = featureBundle.files['generated/status.gql.dart']!;
       // Should import and export from the shared directory!
-      expect(barrelFile, contains('../../shared/generated/models/models.dart'));
       expect(barrelFile, contains('../../shared/generated/enums/enums.dart'));
     });
 

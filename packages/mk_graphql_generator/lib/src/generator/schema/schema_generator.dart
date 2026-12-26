@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'package:gql/ast.dart';
 import 'package:recase/recase.dart';
 import '../dart_codegen.dart' as codegen;
@@ -32,12 +31,66 @@ class FieldTypeInfo {
   final bool isRequired;
   final String? defaultValue;
 
+  /// Whether a request may set this to an explicit null.
+  final bool acceptsNull;
+
+  /// Whether this is an input object, or a list of them.
+  final bool isInputObject;
+
+  /// The schema's description of the field.
+  final String? description;
+
+  /// Why the schema deprecates the field; null if it doesn't.
+  final String? deprecationReason;
+
+  /// Whether a response may hold this under its alias; see `FieldAliases`.
+  final bool hasAlias;
+
   const FieldTypeInfo({
     required this.dartType,
     required this.isRequired,
     this.defaultValue,
+    this.acceptsNull = false,
+    this.isInputObject = false,
+    this.description,
+    this.deprecationReason,
+    this.hasAlias = false,
   });
+
+  /// This, documented as the schema documents the field or argument.
+  FieldTypeInfo describedBy(
+    StringValueNode? description,
+    List<DirectiveNode> directives,
+  ) =>
+      FieldTypeInfo(
+        dartType: dartType,
+        isRequired: isRequired,
+        defaultValue: defaultValue,
+        acceptsNull: acceptsNull,
+        isInputObject: isInputObject,
+        description: description?.value,
+        deprecationReason: SchemaGenerator.deprecationReason(directives),
+      );
+
+  /// This, but possibly absent from the response.
+  FieldTypeInfo get optional => FieldTypeInfo(
+        dartType: dartType,
+        isRequired: false,
+        description: description,
+        deprecationReason: deprecationReason,
+      );
+
+  FieldTypeInfo get readByAlias => FieldTypeInfo(
+        dartType: dartType,
+        isRequired: isRequired,
+        description: description,
+        deprecationReason: deprecationReason,
+        hasAlias: true,
+      );
 }
+
+/// A field of an object type, by their names in the schema.
+typedef SchemaField = ({String type, String field});
 
 class SchemaGenerator {
   /// Every schema enum, declared inline in one `enums/enums.dart` — not one
@@ -59,14 +112,23 @@ class SchemaGenerator {
     buffer.writeln();
 
     for (final enumDef in enums) {
-      final name = enumDef.name.value.pascalCase;
-      buffer.writeln(codegen.emitSpec(codegen.jsonEnum(
-        name: name,
-        values: {
-          // e.g. ADMIN_USER (wire) -> adminUser (Dart)
+      // e.g. ADMIN_USER (wire) -> adminUser (Dart)
+      final names = _uniqueNames(
+        [for (final val in enumDef.values) val.name.value],
+        _toDartEnumValue,
+      );
+      buffer.writeln(codegen.emitDeclaration(codegen.jsonEnum(
+        name: enumDef.name.value.pascalCase,
+        description: enumDef.description?.value,
+        values: [
           for (final val in enumDef.values)
-            val.name.value: _toDartEnumValue(val.name.value),
-        },
+            (
+              wire: val.name.value,
+              name: names[val.name.value]!,
+              description: val.description?.value,
+              deprecationReason: deprecationReason(val.directives),
+            ),
+        ],
       )));
     }
 
@@ -93,6 +155,7 @@ class SchemaGenerator {
     if (inputs.isEmpty) return const {};
 
     var needsEnumImport = false;
+    var needsUpload = false;
     final classBuffers = <StringBuffer>[];
 
     for (final inputDef in inputs) {
@@ -102,20 +165,16 @@ class SchemaGenerator {
       final fields = <String, FieldTypeInfo>{};
       for (final field in inputDef.fields) {
         final rawFieldName = field.name.value;
-        final typeInfo = parseFieldType(field.type,
-            enumNames: enumNames,
-            inputNames: inputNames,
-            scalarNames: scalarNames,
-            customScalars: customScalars);
-        final defaultValueStr =
-            formatDefaultValue(field.defaultValue, dartType: typeInfo.dartType);
-        fields[rawFieldName] = FieldTypeInfo(
-          dartType: typeInfo.dartType,
-          isRequired: defaultValueStr == null && typeInfo.isRequired,
-          defaultValue: defaultValueStr,
-        );
-        final baseType = _unwrapDartType(typeInfo.dartType);
+        final typeInfo = parseInputType(field.type, field.defaultValue,
+                enumNames: enumNames,
+                inputNames: inputNames,
+                scalarNames: scalarNames,
+                customScalars: customScalars)
+            .describedBy(field.description, field.directives);
+        fields[rawFieldName] = typeInfo;
+        final baseType = unwrapDartType(typeInfo.dartType);
         if (enumNames.contains(baseType)) needsEnumImport = true;
+        if (baseType == uploadType) needsUpload = true;
       }
 
       _generateFreezedClass(
@@ -123,13 +182,15 @@ class SchemaGenerator {
           className: name,
           fields: fields,
           buffer: classBuffer,
-          isInput: true);
+          isInput: true,
+          isOneOf: inputDef.directives.any((d) => d.name.value == 'oneOf'),
+          description: inputDef.description?.value);
       classBuffers.add(classBuffer);
     }
 
     final buffer = StringBuffer();
     buffer.writeln('// GENERATED CODE - DO NOT MODIFY BY HAND');
-    buffer.writeln('// ignore_for_file: type=lint');
+    buffer.writeln(codegen.ignoresFor(classBuffers.join()));
     buffer.writeln(
         "import 'package:freezed_annotation/freezed_annotation.dart';");
     if (needsEnumImport) {
@@ -141,6 +202,10 @@ class SchemaGenerator {
         fromSubDir: 'inputs',
       )}';");
     }
+    if (needsUpload) {
+      buffer.writeln(
+          "import 'package:mk_graphql/mk_graphql.dart' show $uploadType;");
+    }
     buffer.writeln();
     buffer.writeln("part 'inputs.freezed.dart';");
     buffer.writeln("part 'inputs.g.dart';");
@@ -148,6 +213,7 @@ class SchemaGenerator {
     for (final classBuffer in classBuffers) {
       buffer.write(classBuffer);
     }
+    if (needsUpload) buffer.writeln(codegen.uploadConverter);
 
     return {'inputs/inputs.dart': buffer.toString()};
   }
@@ -172,17 +238,27 @@ class SchemaGenerator {
     String generatedDir = '',
     List<UnionTypeDefinitionNode> unions = const [],
     List<InterfaceTypeDefinitionNode> interfaces = const [],
+    // Root types get no model: they are read through operations.
+    Set<String> rootNames = const {'Query', 'Mutation', 'Subscription'},
+    // Fields some schema operation leaves out.
+    Set<SchemaField> omitted = const {},
+    // Fields some schema operation selects under an alias.
+    Set<SchemaField> aliased = const {},
     required bool freezedPatterns,
   }) {
     // Abstract type name -> concrete member type names. An interface's
     // members are the object types declaring `implements` it.
     final abstractMembers = <String, List<String>>{
       for (final u in unions)
-        u.name.value: [for (final m in u.types) m.name.value],
+        u.name.value: [
+          for (final m in u.types)
+            if (!rootNames.contains(m.name.value)) m.name.value,
+        ],
       for (final i in interfaces)
         i.name.value: [
           for (final o in objects)
-            if (o.interfaces.any((n) => n.name.value == i.name.value))
+            if (!rootNames.contains(o.name.value) &&
+                o.interfaces.any((n) => n.name.value == i.name.value))
               o.name.value,
         ],
     };
@@ -194,16 +270,17 @@ class SchemaGenerator {
             .add('${abstractName.pascalCase}Model');
       }
     });
-    final filtered = objects
-        .where((o) =>
-            o.name.value != 'Query' &&
-            o.name.value != 'Mutation' &&
-            o.name.value != 'Subscription')
-        .toList();
+    final filtered =
+        objects.where((o) => !rootNames.contains(o.name.value)).toList();
     if (filtered.isEmpty && abstractMembers.isEmpty) return const {};
 
     var needsEnumImport = false;
     var needsInputImport = false;
+    final cycles = _cycles({
+      for (final o in filtered)
+        o.name.value: [for (final f in o.fields) unwrapTypeName(f.type)],
+      ...abstractMembers,
+    });
     final classBuffers = <StringBuffer>[];
 
     for (final obj in filtered) {
@@ -213,14 +290,26 @@ class SchemaGenerator {
 
       final fields = <String, FieldTypeInfo>{};
       for (final field in obj.fields) {
-        final rawFieldName = field.name.value;
-        final typeInfo = parseFieldType(field.type,
-            enumNames: enumNames,
-            inputNames: inputNames,
-            scalarNames: scalarNames,
-            customScalars: customScalars);
-        fields[rawFieldName] = typeInfo;
-        final baseType = _unwrapDartType(typeInfo.dartType);
+        final fieldType = unwrapTypeName(field.type);
+        if (rootNames.contains(fieldType)) continue;
+        final parsed = parseFieldType(field.type,
+                enumNames: enumNames,
+                inputNames: inputNames,
+                scalarNames: scalarNames,
+                customScalars: customScalars)
+            .describedBy(field.description, field.directives);
+        final schemaField = (type: rawName, field: field.name.value);
+        // Left out by a schema operation (it would need an argument, go round
+        // in circles or go too deep), so the response may lack it.
+        final typeInfo =
+            field.args.any((a) => a.type.isNonNull && a.defaultValue == null) ||
+                    (cycles[rawName] ?? const {}).contains(fieldType) ||
+                    omitted.contains(schemaField)
+                ? parsed.optional
+                : parsed;
+        fields[field.name.value] =
+            aliased.contains(schemaField) ? typeInfo.readByAlias : typeInfo;
+        final baseType = unwrapDartType(typeInfo.dartType);
         if (enumNames.contains(baseType)) needsEnumImport = true;
         if (inputNames.contains(baseType)) needsInputImport = true;
       }
@@ -230,6 +319,7 @@ class SchemaGenerator {
           className: className,
           fields: fields,
           buffer: classBuffer,
+          description: obj.description?.value,
           implementsTypes: unionsByMember[rawName] ?? const []);
       classBuffers.add(classBuffer);
     }
@@ -262,7 +352,7 @@ class SchemaGenerator {
     buffer.writeln("part 'models.g.dart';");
     buffer.writeln();
     abstractMembers.forEach((abstractName, members) {
-      buffer.writeln(codegen.emitSpec(codegen.sealedUnion(
+      buffer.writeln(codegen.emitDeclaration(codegen.sealedUnion(
         className: '${abstractName.pascalCase}Model',
         members: {for (final m in members) m: '${m.pascalCase}Model'},
       )));
@@ -270,6 +360,7 @@ class SchemaGenerator {
     for (final classBuffer in classBuffers) {
       buffer.write(classBuffer);
     }
+    if (aliased.isNotEmpty) buffer.writeln(codegen.aliasReader);
 
     return {'models/models.dart': buffer.toString()};
   }
@@ -288,6 +379,85 @@ class SchemaGenerator {
         scalarNames: scalarNames,
         customScalars: customScalars);
     return FieldTypeInfo(dartType: innerType, isRequired: isRequired);
+  }
+
+  /// The type of an argument, variable or input field, which is optional when
+  /// it has a [defaultValue] — even one with no Dart equivalent (a date or an
+  /// input object): left out of the request, the server applies it.
+  static FieldTypeInfo parseInputType(
+    TypeNode type,
+    ValueNode? defaultValue, {
+    required Set<String> enumNames,
+    required Set<String> inputNames,
+    required Set<String> scalarNames,
+    Map<String, String> customScalars = const {},
+  }) {
+    final dartType = _formatTypeNode(type,
+        enumNames: enumNames,
+        inputNames: inputNames,
+        scalarNames: scalarNames,
+        customScalars: customScalars);
+    return FieldTypeInfo(
+      dartType: dartType,
+      isRequired: type.isNonNull && defaultValue == null,
+      defaultValue: defaultValue == null || defaultValue is NullValueNode
+          ? null
+          : _constant(defaultValue, dartType, enumNames),
+      acceptsNull: !type.isNonNull,
+      isInputObject: inputNames.contains(unwrapDartType(dartType)),
+    );
+  }
+
+  /// The reason given by `@deprecated` among [directives], if any.
+  static String? deprecationReason(List<DirectiveNode> directives) {
+    for (final directive in directives) {
+      if (directive.name.value != 'deprecated') continue;
+      for (final argument in directive.arguments) {
+        if (argument.value case StringValueNode(:final value)
+            when argument.name.value == 'reason') {
+          return value;
+        }
+      }
+      return 'No longer supported';
+    }
+    return null;
+  }
+
+  /// For each type, the types it refers to that lead back to it.
+  static Map<String, Set<String>> _cycles(Map<String, List<String>> graph) {
+    // Tarjan's algorithm: types on a common cycle share a component.
+    final index = <String, int>{};
+    final low = <String, int>{};
+    final stack = <String>[];
+    final component = <String, int>{};
+    void visit(String node) {
+      index[node] = low[node] = index.length;
+      stack.add(node);
+      for (final next in graph[node]!) {
+        if (!graph.containsKey(next)) continue;
+        if (!index.containsKey(next)) visit(next);
+        if (!component.containsKey(next) && low[next]! < low[node]!) {
+          low[node] = low[next]!;
+        }
+      }
+      if (low[node] != index[node]) return;
+      String member;
+      do {
+        member = stack.removeLast();
+        component[member] = index[node]!;
+      } while (member != node);
+    }
+
+    for (final node in graph.keys) {
+      if (!index.containsKey(node)) visit(node);
+    }
+    return {
+      for (final MapEntry(key: node, value: next) in graph.entries)
+        node: {
+          for (final n in next)
+            if (component[n] == component[node]) n,
+        },
+    };
   }
 
   static String _formatTypeNode(
@@ -323,11 +493,10 @@ class SchemaGenerator {
     required Set<String> scalarNames,
     Map<String, String> customScalars = const {},
   }) {
-    if (customScalars.containsKey(rawName)) {
-      return customScalars[rawName]!;
-    }
-    if (customScalars.containsKey(rawName.pascalCase)) {
-      return customScalars[rawName.pascalCase]!;
+    final custom = customScalars[rawName] ?? customScalars[rawName.pascalCase];
+    if (custom != null) {
+      // The same class, under the name mk_graphql exports it.
+      return custom == 'MultipartFile' ? uploadType : custom;
     }
 
     switch (rawName) {
@@ -354,9 +523,10 @@ class SchemaGenerator {
       case 'BigInt':
         return 'BigInt';
       case 'Upload':
-        return 'MultipartFile';
+        return uploadType;
       case 'JSON':
       case 'JsonObject':
+      case 'JSONObject':
         return 'Map<String, dynamic>';
       default:
         final pascal = rawName.pascalCase;
@@ -366,13 +536,15 @@ class SchemaGenerator {
         if (enumNames.contains(pascal) ||
             inputNames.contains(pascal) ||
             pascal.endsWith('Input') ||
-            pascal.endsWith('Model') ||
             _isPrimitive(pascal)) {
           return pascal;
         }
         return '${pascal}Model';
     }
   }
+
+  /// The Dart type of an uploaded file (a dio `MultipartFile`).
+  static const uploadType = 'Upload';
 
   /// Unwraps NonNull and List wrappers to get the base named type (e.g. `[User!]!` → `'User'`).
   static String unwrapTypeName(TypeNode type) {
@@ -477,42 +649,97 @@ class SchemaGenerator {
     'symbol',
   };
 
+  /// Members every generated class has, which a field would clash with.
+  static const _classMembers = {
+    'copyWith',
+    'explicitNulls',
+    'hashCode',
+    'noSuchMethod',
+    'runtimeType',
+    'toJson',
+    'toString',
+  };
+
   static String safeIdentifier(String name) {
     final camel = name.camelCase;
-    return _dartKeywords.contains(camel) ? 'g${camel.pascalCase}' : camel;
+    return _dartKeywords.contains(camel) ||
+            _classMembers.contains(camel) ||
+            // `_1080p`, `_`: not identifiers without the underscore.
+            !camel.startsWith(RegExp('[a-zA-Z]'))
+        ? 'g${camel.pascalCase}'
+        : camel;
+  }
+
+  /// The Dart identifier for each of [rawNames], which become members of one
+  /// class. Names differing only in case or underscores (`id`, `_id`) are
+  /// numbered (`id`, `id2`); one already spelled as in Dart keeps its name.
+  static Map<String, String> identifiers(Iterable<String> rawNames) =>
+      _uniqueNames(rawNames, safeIdentifier);
+
+  static Map<String, String> _uniqueNames(
+    Iterable<String> rawNames,
+    String Function(String) convert,
+  ) {
+    final names = {for (final raw in rawNames) raw: convert(raw)};
+    if (names.values.toSet().length == names.length) return names;
+    final taken = {
+      for (final MapEntry(key: raw, value: name) in names.entries)
+        if (raw == name) name,
+    };
+    names.updateAll((raw, name) {
+      if (raw == name || taken.add(name)) return name;
+      var i = 2;
+      while (!taken.add('$name$i')) {
+        i++;
+      }
+      return '$name$i';
+    });
+    return names;
   }
 
   /// Converts a SCREAMING_SNAKE_CASE GraphQL enum value to a Dart camelCase identifier.
   /// e.g. `ADMIN_USER` → `adminUser`, `ADMIN` → `admin`.
-  /// Also escapes `value`/`fromString`, which would clash with the members
-  /// [codegen.jsonEnum] adds to every enum (`g` prefix, like keywords).
+  /// Also escapes the members of every Dart enum and those [codegen.jsonEnum]
+  /// adds (`g` prefix, like keywords).
   static String _toDartEnumValue(String wireValue) {
     final id = safeIdentifier(wireValue);
-    return id == 'value' || id == 'fromString' ? 'g${id.pascalCase}' : id;
+    return const {'index', 'values', 'value', 'fromString'}.contains(id)
+        ? 'g${id.pascalCase}'
+        : id;
   }
 
-  static String? formatDefaultValue(ValueNode? node, {String? dartType}) {
-    if (node == null) return null;
-    if (node is IntValueNode) return node.value;
-    if (node is FloatValueNode) return node.value;
-    if (node is StringValueNode) return jsonEncode(node.value);
-    if (node is BooleanValueNode) return node.value ? 'true' : 'false';
-    if (node is EnumValueNode) {
-      final val = node.name.value;
-      if (dartType != null && dartType.isNotEmpty) {
-        final cleanType = dartType.endsWith('?')
-            ? dartType.substring(0, dartType.length - 1)
-            : dartType;
-        return '$cleanType.${_toDartEnumValue(val)}';
-      }
-      return _toDartEnumValue(val);
-    }
+  /// [node] as a constant of [dartType], or null if it has no such form.
+  static String? _constant(
+    ValueNode node,
+    String dartType,
+    Set<String> enumNames,
+  ) {
     if (node is NullValueNode) return 'null';
-    if (node is ListValueNode) {
-      final items = node.values.map((v) => formatDefaultValue(v)).join(', ');
-      return 'const [$items]';
+    final type = dartType.endsWith('?')
+        ? dartType.substring(0, dartType.length - 1)
+        : dartType;
+    if (type.startsWith('List<')) {
+      final element = type.substring(5, type.length - 1);
+      final items = [
+        // GraphQL reads a single value as a list of one.
+        for (final value in node is ListValueNode ? node.values : [node])
+          _constant(value, element, enumNames),
+      ];
+      return items.contains(null) ? null : 'const [${items.join(', ')}]';
     }
-    return null;
+    return switch ((type, node)) {
+      ('String', StringValueNode(:final value)) => codegen.stringLiteral(value),
+      // An ID may be written as a number.
+      ('String', IntValueNode(:final value)) => "'$value'",
+      ('int' || 'double' || 'num', IntValueNode(:final value)) => value,
+      ('double' || 'num', FloatValueNode(:final value)) => value,
+      ('bool', BooleanValueNode(:final value)) => '$value',
+      // shortcut: ignores the numbering of values that differ only in case or
+      // underscores; pass the enum definitions in if a schema needs it.
+      (_, EnumValueNode(:final name)) when enumNames.contains(type) =>
+        '$type.${_toDartEnumValue(name.value)}',
+      _ => null,
+    };
   }
 
   // Input objects are sent to the server, so an unset optional field must be
@@ -525,21 +752,25 @@ class SchemaGenerator {
     required Map<String, FieldTypeInfo> fields,
     required StringBuffer buffer,
     bool isInput = false,
+    bool isOneOf = false,
+    String? description,
     List<String> implementsTypes = const [],
     required bool freezedPatterns,
   }) {
-    buffer.writeln(codegen.emitSpec(codegen.freezedDataClass(
+    buffer.writeln(codegen.emitDataClass(
       freezedPatterns: freezedPatterns,
       className: className,
       fields: fields,
       includeIfNull: !isInput,
+      isOneOf: isOneOf,
+      description: description,
       implementsTypes: implementsTypes,
-    )));
+    ));
   }
 
   /// Strips `List<...>` wrappers and `?` markers to get the base type name,
   /// e.g. `List<List<UserRole?>?>` → `UserRole`.
-  static String _unwrapDartType(String dartType) {
+  static String unwrapDartType(String dartType) {
     var t = dartType;
     while (true) {
       if (t.endsWith('?')) {
@@ -558,7 +789,6 @@ class SchemaGenerator {
         type == 'double' ||
         type == 'bool' ||
         type == 'DateTime' ||
-        type == 'MultipartFile' ||
         type == 'Map<String, dynamic>' ||
         type == 'dynamic';
   }

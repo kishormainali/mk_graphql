@@ -19,7 +19,7 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  mk_graphql_generator: ^2.1.0
+  mk_graphql_generator: ^3.0.0
   build_runner: ^2.16.0
   freezed: ^4.0.1
   json_serializable: ^6.14.1
@@ -123,7 +123,7 @@ lib/graphql/
     ├── enums/                    # Generated enum types with @JsonValue
     ├── inputs/                   # Generated input models with @freezed
     ├── models/                   # Shared {Type}Model classes from the schema
-    └── schema.gql.dart           # Schema-driven requests and client extension
+    └── schema.gql.dart           # Exports the above
 lib/features/user/
 ├── get_user.graphql
 └── generated/
@@ -131,6 +131,8 @@ lib/features/user/
     ├── get_user.gql.freezed.dart
     └── get_user.gql.g.dart
 ```
+
+To also get requests and client methods for the schema's own `Query`/`Mutation`/`Subscription` fields, set [`schema_operations`](configuration.md#schema_operations).
 
 ---
 
@@ -161,11 +163,11 @@ Every operation also gets streaming and refetching extension methods:
 
 ## Key Generator Features
 
-### Partial Models (`{Type}PartialModel`)
-When a query selects only a partial subset of fields, the generator produces an operation-scoped partial model named `{Type}PartialModel` (e.g. `CountryPartialModel`). If the query requests all required fields, it reuses the shared schema model `{Type}Model`.
+### Response Models Are Scoped to Each Operation
+Every selection gets its own class, named by its path from the operation and holding exactly the fields you selected: `query GetCountries { countries { name } }` gives `GetCountriesModel` and `GetCountriesCountriesModel`. They never reuse the schema-wide `{Type}Model` classes. To share one class between operations in a file, spread a named fragment (see [Generated Output](generated-output.md#fragments-are-the-sanctioned-sharing-mechanism)).
 
 ### Dart Reserved Keywords (`g{Keyword}`)
-Any field or variable matching a Dart reserved keyword (`default`, `class`, `is`, `native`, `switch`, etc.) is automatically safely prefixed with `g`:
+Any field or variable matching a Dart reserved keyword (`default`, `class`, `is`, `switch`, etc.) is automatically safely prefixed with `g`:
 ```dart
 @JsonKey(name: 'default') final bool? gDefault;
 ```

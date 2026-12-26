@@ -7,6 +7,7 @@ import '../core/request.dart';
 import '../core/request_key.dart';
 import 'cache.dart';
 import 'record_source.dart';
+import 'selection.dart';
 
 /// Normalized in-memory cache store.
 class InMemoryCache implements Cache, ResultWritingCache {
@@ -26,7 +27,7 @@ class InMemoryCache implements Cache, ResultWritingCache {
 
   final _watchers = <String, Set<StreamController<dynamic>>>{};
 
-  /// Bumped by every call that can change what [_getRecord]/[_denormalize]
+  /// Bumped by every call that can change what [_getRecord]/[_readSelected]
   /// would produce for *any* key — [writeQuery], [writeFragment], [evict],
   /// [clear], [recordOptimistic], [removeOptimistic]. [_readCache] entries
   /// are stamped with the version current when they were computed, so a
@@ -109,7 +110,16 @@ class InMemoryCache implements Cache, ResultWritingCache {
 
     try {
       final deps = <String>{queryKey};
-      final denormalized = _denormalize(rootRecord, deps);
+      var selection = Selection.of(request);
+      // Hand-written requests may return data their document doesn't describe.
+      final root = RecordSource.isRef(rootRecord)
+          ? _getRecord(RecordSource.getRefId(rootRecord))
+          : rootRecord;
+      if (selection != null &&
+          !selection.fields.keys.any((k) => root?.containsKey(k) ?? false)) {
+        selection = null;
+      }
+      final denormalized = _readSelected(rootRecord, selection, deps);
       final data = request.parseData(denormalized);
       _queryDeps[key] = deps;
       return _readCache[key] = _ReadCacheEntry(_version, data, denormalized);
@@ -536,6 +546,41 @@ class InMemoryCache implements Cache, ResultWritingCache {
     return value;
   }
 
+  /// Like [_denormalize], but only what [selection] asks for, so entities that
+  /// refer back to each other end where the document does.
+  dynamic _readSelected(dynamic value, Selection? selection, Set<String> deps) {
+    if (selection == null) return _denormalize(value, deps);
+    if (RecordSource.isRef(value)) {
+      final id = RecordSource.getRefId(value);
+      deps.add(id);
+      final record = _getRecord(id);
+      return record == null ? null : _readSelected(record, selection, deps);
+    } else if (value is List) {
+      return value.map((v) => _readSelected(v, selection, deps)).toList();
+    } else if (value is! Map) {
+      return value;
+    }
+
+    final typename = value['__typename'];
+    final map = <String, dynamic>{
+      if (value.containsKey('__typename')) '__typename': typename,
+    };
+    for (final MapEntry(:key, value: field) in selection.fields.entries) {
+      // Generated schema operations select a clashing field as
+      // `name__Org: name`, and their models write it back as `name`. The
+      // alias is this type's selection, so it wins over a plain `name`.
+      final name = field.name;
+      final aliased = key != name && key == '${name}__$typename';
+      if (aliased && value.containsKey(name)) {
+        map[name] = _readSelected(value[name], field.selection, deps);
+      }
+      if (value.containsKey(key) && (aliased || !map.containsKey(key))) {
+        map[key] = _readSelected(value[key], field.selection, deps);
+      }
+    }
+    return map;
+  }
+
   /// Resolves refs in [value] into plain JSON. When [deps] is supplied, the
   /// id of every ref followed is added to it (see [_queryDeps]).
   ///
@@ -543,8 +588,8 @@ class InMemoryCache implements Cache, ResultWritingCache {
   /// refer back to each other would expand forever. [path] holds the refs
   /// being expanded; meeting one again throws [_CircularDataException], which
   /// callers treat as a miss.
-  // ponytail: circular data is never served from cache; storing fields per
-  // selection would fix that, but changes the storage format.
+  /// Only [readFragment], composite requests and data that doesn't match its
+  /// document still come here.
   dynamic _denormalize(dynamic value, [Set<String>? deps, Set<String>? path]) {
     if (RecordSource.isRef(value)) {
       final id = RecordSource.getRefId(value);

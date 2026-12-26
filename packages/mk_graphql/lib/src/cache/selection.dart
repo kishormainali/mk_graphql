@@ -1,5 +1,6 @@
 import 'package:gql/ast.dart';
 
+import '../client/composite_request.dart';
 import '../core/request.dart';
 
 /// What a document selects on one object. Built on demand, one level at a time:
@@ -13,15 +14,17 @@ class Selection {
   static final _cache = Expando<Map<String, Selection?>>('Selection');
 
   /// The root selection of [request]'s operation. Null if its document can't be
-  /// parsed or has no operation of that name (a [CompositeGraphQLRequest]).
+  /// parsed or has no operation of that name, or for a
+  /// [CompositeGraphQLRequest], whose data no single operation describes.
   static Selection? of(GraphQLRequest request) {
+    if (request is CompositeGraphQLRequest) return null;
     try {
       final document = request.documentNode;
       return (_cache[document] ??= {}).putIfAbsent(request.operationName, () {
         final definitions = document.definitions;
         for (final operation
             in definitions.whereType<OperationDefinitionNode>()) {
-          if (operation.name?.value != request.operationName) continue;
+          if ((operation.name?.value ?? '') != request.operationName) continue;
           return Selection._(
             [operation.selectionSet],
             {
@@ -40,6 +43,14 @@ class Selection {
   /// The selected fields by response key. Fields that several fragments select
   /// are combined into one.
   late final Map<String, SelectedField> fields = _collect();
+
+  /// The field a map of type [typename] read [key] from: the response key, or
+  /// the `name__Org: name` alias generated schema operations give a clashing
+  /// field, which wins.
+  SelectedField? field(String key, Object? typename) {
+    final aliased = fields['${key}__$typename'];
+    return aliased?.name == key ? aliased : fields[key];
+  }
 
   Map<String, SelectedField> _collect() {
     final names = <String, String>{};

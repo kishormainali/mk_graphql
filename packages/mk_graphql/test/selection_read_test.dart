@@ -188,10 +188,6 @@ void main() {
 
   test('a missing required field is a miss', () {
     // The inner User:2 was cached without a name.
-    const small = _Q(
-      'query Small { user { friend { id } } }',
-      operationName: 'Small',
-    );
     final big = _Q(
       'query Q { user { friend { id name } } }',
       parse: (json) => {'n': json['user']['friend']['name'] as String},
@@ -199,9 +195,7 @@ void main() {
     final data = {
       'user': _user('1', {'friend': _user('2', {})}),
     };
-    final cache = InMemoryCache()
-      ..writeQuery(big, data)
-      ..writeQuery(small, data);
+    final cache = InMemoryCache()..writeQuery(big, data);
     expect(cache.readQuery(big), isNull);
   });
 
@@ -215,9 +209,130 @@ void main() {
     final sub = cache.watchQuery(q).listen(seen.add);
     cache
       ..writeQuery(const _Q(_loopQuery), _loop)
-      ..writeFragment(id: 'Post:9', data: {'title': 'Changed'});
+      ..writeFragment(id: 'Post:9', data: {'title': 'Changed'})
+      // A record the watched query does read.
+      ..writeFragment(id: 'User:1', data: {'nickname': 'x'});
     await pumpEventQueue();
     expect(seen, isEmpty);
     await sub.cancel();
+  });
+
+  group('a null the query did not ask for', () {
+    const search = _Q(
+      'query Q { search { ... on User { id name posts { id } } '
+      '... on Post { id author { id name } } } }',
+    );
+    // Generated models write every field of their type.
+    final user = _user('1', {
+      'name': 'Ada',
+      'posts': [
+        _post('9', {'author': null}),
+      ],
+    });
+    final post = _post('9', {
+      'author': _user('1', {'name': 'Ada', 'posts': null}),
+    });
+    const posts = _Q(
+      'query Posts { user { id posts { id } } }',
+      operationName: 'Posts',
+    );
+    final cached = {
+      'user': _user('1', {
+        'posts': [_post('9', {})],
+      }),
+    };
+    const name = _Q('query Name { user { id name } }', operationName: 'Name');
+    final unasked = {
+      'user': _user('1', {'name': 'Ada', 'posts': null}),
+    };
+
+    for (final (order, results) in [
+      ('user first', [user, post]),
+      ('post first', [post, user]),
+    ]) {
+      test('does not replace a value, $order', () {
+        final cache = InMemoryCache()..writeQuery(search, {'search': results});
+        final read = cache.readQuery(search)!['search'] as List;
+        final readUser = read.firstWhere((e) => e['__typename'] == 'User');
+        expect(readUser['posts'], [_post('9', {})]);
+      });
+    }
+
+    test('does not replace a value through writeResult', () {
+      final cache = InMemoryCache()
+        ..writeQuery(posts, cached)
+        ..writeResult(name, unasked);
+      expect(cache.readQuery(posts), cached);
+    });
+
+    test('does not replace a value through recordOptimistic', () {
+      final cache = InMemoryCache()
+        ..writeQuery(posts, cached)
+        ..recordOptimistic(name, unasked);
+      expect(cache.readQuery(posts), cached);
+    });
+  });
+
+  test('a selected null replaces the cached value', () {
+    const q = _Q('query Q { user { id name } }');
+    final cache = InMemoryCache()
+      ..writeQuery(q, {
+        'user': _user('1', {'name': 'Ada'}),
+      })
+      ..writeQuery(q, {
+        'user': _user('1', {'name': null}),
+      });
+    expect(cache.readQuery(q), {
+      'user': _user('1', {'name': null}),
+    });
+  });
+
+  test('a null under a generator alias replaces the cached value', () {
+    const q = _Q('query Q { owner { id name__Org: name } }');
+    _Json data(String? name) => {
+      'owner': {'__typename': 'Org', 'id': '1', 'name': name},
+    };
+    final cache = InMemoryCache()
+      ..writeQuery(q, data('Acme'))
+      ..writeQuery(q, data(null));
+    expect(cache.readQuery(q), data(null));
+  });
+
+  test('__typename alone does not describe the data', () {
+    const q = _Q('query Q { __typename x }');
+    final data = {
+      '__typename': 'Query',
+      'user': _user('1', {'name': 'Ada'}),
+    };
+    final cache = InMemoryCache()..writeQuery(q, data);
+    expect(cache.readQuery(q), data);
+  });
+
+  group('composite request', () {
+    const me = _Q('query me { me { id } }', operationName: 'me');
+    const you = _Q('query you { you { id } }', operationName: 'you');
+    for (final requests in [
+      [me],
+      [me, you],
+    ]) {
+      test('of ${requests.length} reads back what was written', () {
+        final q = CompositeGraphQLRequest(requests);
+        final data = <String, dynamic>{
+          for (final r in requests)
+            r.operationName: {r.operationName: _user('1', {})},
+        };
+        final cache = InMemoryCache()..writeQuery(q, data);
+        expect(cache.readQuery(q), data);
+      });
+    }
+  });
+
+  test('looping data is served to an anonymous operation', () {
+    const q = _Q(
+      '{ user { id name posts { id title author { id name } } } }',
+      operationName: '',
+    );
+    final cache = InMemoryCache()..writeQuery(q, _loop);
+    expect(cache.readQuery(q), _loop);
   });
 }
